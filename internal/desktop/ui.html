@@ -1,0 +1,756 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Caduceus</title>
+<link rel="icon" type="image/png" href="/icon.png">
+<style>
+:root {
+  --bg: #f3f6fa; --card: #ffffff; --ink: #14202e; --soft: #5a6878; --line: #d9e0ea;
+  --accent: #1557b0; --accent-ink: #ffffff; --good: #2e9e5b; --warn: #c98a1b; --bad: #c0392b; --field: #ffffff;
+  --help-bg: #eef3fb; --help-ink: #3d4d61; --gold: #b8860b;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0f1520; --card: #18212f; --ink: #e6ecf5; --soft: #9aa8bb; --line: #2a3648;
+    --accent: #6ea8ff; --accent-ink: #06162e; --good: #4ecb82; --warn: #e3b04b; --bad: #ef7a6c; --field: #111925;
+    --help-bg: #141d2b; --help-ink: #aebbd0; --gold: #e0b84a; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; }
+.shell { max-width: 960px; margin: 0 auto; padding: 16px 16px 40px; }
+.top { display: flex; align-items: center; gap: 12px; }
+.top .grow { min-width: 0; }
+.logo { width: 46px; height: 46px; flex: none; }
+h1 { font-size: 22px; margin: 0; }
+h2 { font-size: 16px; margin: 0 0 10px; }
+h3 { font-size: 14px; margin: 16px 0 4px; }
+p { margin: 6px 0; }
+.sub { color: var(--soft); font-size: 13px; }
+.layout { display: grid; grid-template-columns: 196px minmax(0, 1fr); gap: 18px; margin-top: 16px; align-items: start; }
+nav { display: flex; flex-direction: column; gap: 4px; position: sticky; top: 12px; }
+nav button { text-align: left; border: 0; background: transparent; padding: 10px 12px; border-radius: 9px; }
+nav button:hover { background: var(--card); }
+nav button.on { background: var(--card); box-shadow: inset 3px 0 0 var(--accent); font-weight: 600; }
+nav .count { color: var(--soft); font-weight: 400; }
+@media (max-width: 700px) {
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  nav { flex-direction: row; overflow-x: auto; position: static; padding-bottom: 2px; }
+  nav button { white-space: nowrap; padding: 8px 12px; }
+  nav button.on { box-shadow: inset 0 -3px 0 var(--accent); }
+}
+.narrow { max-width: 580px; margin: 0 auto; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-top: 14px; }
+.pane > .card:first-child { margin-top: 0; }
+.row { display: flex; align-items: center; gap: 10px; padding: 9px 0; }
+.setting { padding: 10px 0; }
+.setting + .setting, .row + .row, .row + .setting, .setting + .row { border-top: 1px solid var(--line); }
+.setting .row { padding: 0; border: 0; }
+.grow { flex: 1; min-width: 0; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--soft); flex: none; }
+.dot.good { background: var(--good); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+button { font: inherit; border-radius: 9px; border: 1px solid var(--line); background: var(--card); color: var(--ink); padding: 8px 14px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.main { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+button.danger { color: var(--bad); }
+button.small { padding: 4px 10px; font-size: 13px; }
+button.quiet { font-size: 13px; padding: 5px 10px; color: var(--soft); white-space: nowrap; }
+button:disabled { opacity: .5; cursor: default; }
+input[type=text], input[type=password], input[type=number], textarea, select {
+  font: inherit; width: 100%; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--field); color: var(--ink); }
+input[readonly] { color: var(--soft); background: var(--bg); }
+textarea { min-height: 70px; resize: vertical; font-family: Consolas, monospace; font-size: 13px; }
+label { display: block; margin: 10px 0 4px; font-size: 13px; color: var(--soft); }
+.two { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 0 12px; align-items: start; }
+@media (max-width: 480px) { .two { grid-template-columns: minmax(0, 1fr); } }
+.mono { font-family: Consolas, monospace; font-size: 13px; word-break: break-all; }
+.error { color: var(--bad); margin-top: 8px; }
+.note { background: var(--bg); border-radius: 9px; padding: 10px 12px; margin-top: 10px; font-size: 13px; }
+/* Instructions: one under every setting. The button in the header hides or shows them all. */
+.help { background: var(--help-bg); color: var(--help-ink); border-radius: 8px; padding: 7px 10px; margin: 6px 0 2px; font-size: 12.5px; line-height: 1.45; }
+.help b { color: var(--ink); font-weight: 600; }
+.help ol { margin: 4px 0; padding-left: 18px; }
+body.nohelp .help { display: none; }
+.qr { background: #fff; border-radius: 12px; padding: 6px; width: 100%; max-width: 340px; margin: 10px auto; display: block; }
+.qr svg { display: block; width: 100%; height: auto; }
+.center { text-align: center; }
+.switch { position: relative; width: 44px; height: 24px; flex: none; }
+.switch input { opacity: 0; width: 100%; height: 100%; position: absolute; margin: 0; cursor: pointer; z-index: 1; }
+.switch span { position: absolute; inset: 0; background: var(--line); border-radius: 12px; transition: .15s; }
+.switch span::after { content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: .15s; }
+.switch input:checked + span { background: var(--accent); }
+.switch input:checked + span::after { left: 23px; }
+.choice { display: block; width: 100%; text-align: left; margin-top: 10px; padding: 12px 14px; }
+.choice b { display: block; }
+ol { padding-left: 20px; margin: 8px 0; }
+li { margin: 4px 0; }
+pre { background: var(--bg); border-radius: 9px; padding: 10px; overflow: auto; font: 12px/1.4 Consolas, monospace; margin: 8px 0; white-space: pre-wrap; word-break: break-all; }
+#log { max-height: 320px; }
+details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
+.hide { display: none !important; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="top">
+    <img class="logo" src="/icon.png" alt="">
+    <div class="grow">
+      <h1>Caduceus</h1>
+      <div class="sub" id="tagline">Your phone's private line to Hermes on this PC</div>
+    </div>
+    <button class="quiet" id="help-toggle">Hide instructions</button>
+  </header>
+
+  <!-- ===== first run ===== -->
+  <section id="setup" class="hide narrow">
+    <div class="card" id="setup-menu">
+      <h2>Connect this PC to your relay</h2>
+      <p class="sub">The relay is a small program on a server you control. It passes sealed data between your phone and this PC and cannot read it.</p>
+      <div class="help">You need a server with a public address, for example a small rented Linux server. Pick the line that fits you. Nothing is changed anywhere until you confirm it on the next page.</div>
+      <button class="choice" data-go="invite"><b>I have an invite code</b><span class="sub">The relay is already installed and gave me a code that starts with cad-relay:</span></button>
+      <button class="choice" data-go="ssh"><b>Install the relay on my server for me</b><span class="sub">Uses an SSH login to your server once. You see every step before it runs.</span></button>
+      <button class="choice" data-go="manual"><b>I will install the relay myself</b><span class="sub">Shows the four commands to run.</span></button>
+    </div>
+
+    <div class="card hide" id="setup-invite">
+      <h2>Invite code</h2>
+      <label for="invite">Code from the relay</label>
+      <textarea id="invite" placeholder="cad-relay:..." spellcheck="false"></textarea>
+      <div class="help">The relay prints this code when it is installed, and again whenever you run <span class="mono">caduceus relay invite</span> on the server. Paste all of it, from <b>cad-relay:</b> to the last character. One code registers one PC.</div>
+      <label for="pcname1">Name of this PC, as your phone will show it</label>
+      <input type="text" id="pcname1" maxlength="64">
+      <div class="help">Any name you will recognise on the phone, for example "Home PC". You can change it later under Preferences.</div>
+      <div class="error hide" id="invite-error"></div>
+      <p><button class="main" id="invite-go">Connect</button> <button data-go="menu">Back</button></p>
+    </div>
+
+    <div class="card hide" id="setup-manual">
+      <h2>Install the relay yourself</h2>
+      <p class="sub">The relay program and its service file are in the folder of this program. Run these on this PC, with your server's address in place of YOUR-SERVER:</p>
+      <pre id="manual-steps"></pre>
+      <p class="sub">The last command prints the invite code. Open port 47900 for TCP in the server's firewall if it has one.</p>
+      <div class="help">Run the commands one at a time in a terminal on this PC (PowerShell works). They copy the relay to the server, install it as a service and print the code. Then come back here and choose <b>I have the code now</b>.</div>
+      <details><summary>Show the service file</summary><pre id="manual-unit"></pre></details>
+      <p><button class="main" data-go="invite">I have the code now</button> <button data-go="menu">Back</button></p>
+    </div>
+
+    <div class="card hide" id="setup-ssh">
+      <h2 id="ssh-title">Install the relay on my server</h2>
+      <p class="sub hide" id="ssh-intro-update">Optional. Fill this in only when you want this program to update or repair the relay on your own server. Everyday use needs no login to the server.</p>
+      <div id="ssh-form">
+        <div class="two">
+          <div>
+            <label for="ssh-host">Server address (IP address or name)</label>
+            <input type="text" id="ssh-host" placeholder="203.0.113.7 or relay.example.com" spellcheck="false">
+            <div class="help" id="ssh-host-help-setup">The public IP address or domain name of your server, as your hosting provider shows it. Write only the address: no http:// and no port.</div>
+            <div class="help hide" id="ssh-host-help-update">The server your relay runs on. It cannot be changed here: to use another server, choose <b>Disconnect from this relay</b> below and connect again.</div>
+          </div>
+          <div>
+            <label for="ssh-port">SSH port</label>
+            <input type="number" id="ssh-port" value="22" min="1" max="65535">
+            <div class="help">Leave 22 unless SSH on your server was moved to another port.</div>
+          </div>
+        </div>
+        <div class="two">
+          <div>
+            <label for="ssh-user">SSH user name</label>
+            <input type="text" id="ssh-user" value="root" spellcheck="false">
+            <div class="help">The Linux account to log in with. Use <b>root</b>, or an account that may run sudo without being asked for a password.</div>
+          </div>
+          <div id="relay-port-box">
+            <label for="relay-port">Relay port</label>
+            <input type="number" id="relay-port" value="47900" min="1" max="65535">
+            <div class="help">Where phones reach the relay. Leave 47900 unless another program on the server uses it.</div>
+          </div>
+        </div>
+        <label>Log in with</label>
+        <div class="row" style="padding:0;gap:18px">
+          <label style="margin:0;color:var(--ink)"><input type="radio" name="auth" value="password" checked> Password</label>
+          <label style="margin:0;color:var(--ink)"><input type="radio" name="auth" value="key"> Key file</label>
+        </div>
+        <div class="help">Choose <b>Password</b> if you log in to the server by typing a password. Choose <b>Key file</b> if the server accepts only SSH keys.</div>
+        <div id="auth-password">
+          <label for="ssh-password">SSH password</label>
+          <input type="password" id="ssh-password" autocomplete="off">
+          <div class="help">The password of that account on the server. It is sent only to your server, and only after you have confirmed the server's fingerprint on the next page. It is never saved.</div>
+        </div>
+        <div id="auth-key" class="hide">
+          <label for="ssh-key">Path of the private key file on this PC</label>
+          <input type="text" id="ssh-key" placeholder="C:\Users\you\.ssh\id_ed25519" spellcheck="false">
+          <div class="help">The full path of your private key: the file without .pub at the end. It must be in OpenSSH format. A PuTTY .ppk file has to be exported from PuTTYgen first (Conversions, Export OpenSSH key).</div>
+          <label for="ssh-passphrase">Passphrase of the key, if it has one</label>
+          <input type="password" id="ssh-passphrase" autocomplete="off">
+          <div class="help">Fill in only if the key file is protected by a passphrase. Leave empty otherwise. It is never saved.</div>
+        </div>
+        <div id="ssh-name-box">
+          <label for="pcname2">Name of this PC, as your phone will show it</label>
+          <input type="text" id="pcname2" maxlength="64">
+          <div class="help">Any name you will recognise on the phone, for example "Home PC". You can change it later under Preferences.</div>
+        </div>
+        <div class="note">The password and the passphrase are used for this one job. They are kept in memory only, never saved and never written to the log. The address, user name and port are remembered for next time.</div>
+        <div class="error hide" id="ssh-error"></div>
+        <p><button class="main" id="ssh-next">Check the server</button> <button data-go="menu" id="ssh-back0">Back</button></p>
+        <div class="help"><b>Check the server</b> only looks: it shows the server's fingerprint, then logs in and lists what would be done. Nothing on the server changes until you press Install on the last page.</div>
+      </div>
+
+      <div id="ssh-key-step" class="hide">
+        <p>Before any login is sent, check that this really is your server.</p>
+        <label>Fingerprint of the server's key</label>
+        <div class="mono" id="ssh-fp"></div>
+        <div class="note" id="ssh-fp-note"></div>
+        <div class="help">The fingerprint identifies the server. If it matches what your hosting panel shows, nobody is sitting between this PC and the server. If you cannot compare it and the note above says this PC has connected before with the same key, it is safe to continue.</div>
+        <div class="error hide" id="ssh-error2"></div>
+        <p><button class="main" id="ssh-trust">This is my server</button> <button id="ssh-back1">Back</button></p>
+      </div>
+
+      <div id="ssh-plan-step" class="hide">
+        <p id="ssh-found"></p>
+        <div id="ssh-problems" class="error"></div>
+        <div id="ssh-plan-box">
+          <label>What will happen on the server</label>
+          <ol id="ssh-plan"></ol>
+          <div class="setting hide" id="ssh-fw-row">
+            <div class="row">
+              <div class="grow">Open the relay port in the server's firewall<div class="sub">The firewall (ufw) is on and the port is closed.</div></div>
+              <div class="switch"><input type="checkbox" id="ssh-fw" checked><span></span></div>
+            </div>
+            <div class="help">Leave on so phones can reach the relay. Switch off only if you manage the firewall yourself; then open the port by hand. A firewall in your hosting provider's panel is separate and must be opened there.</div>
+          </div>
+        </div>
+        <div class="error hide" id="ssh-error3"></div>
+        <p><button class="main" id="ssh-install">Install</button> <button class="hide" id="ssh-reuse">Use the relay that is already there</button> <button id="ssh-back2">Back</button></p>
+        <div class="help">Read the list. These steps, and nothing else, run on the server when you press the button. Other programs on the server are not touched.</div>
+      </div>
+
+      <div id="ssh-run-step" class="hide">
+        <ol id="ssh-log"></ol>
+        <p class="hide" id="ssh-done"><b>The relay is up to date and running.</b> Phones reconnect by themselves within a few seconds.</p>
+        <div class="error hide" id="ssh-error4"></div>
+        <p><button class="hide" id="ssh-back3">Back</button></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== normal use ===== -->
+  <div id="home" class="layout hide">
+    <nav id="nav">
+      <button data-tab="overview">Overview</button>
+      <button data-tab="phones">Phones <span class="count" id="nav-phones"></span></button>
+      <button data-tab="relay">Relay</button>
+      <button data-tab="prefs">Preferences</button>
+      <button data-tab="about">Log and about</button>
+    </nav>
+
+    <div>
+      <!-- ----- Overview ----- -->
+      <section class="pane" id="tab-overview">
+        <div class="card">
+          <h2>Status</h2>
+          <div class="setting">
+            <div class="row"><span class="dot" id="d-relay"></span><div class="grow"><b>Relay</b><div class="sub" id="t-relay"></div></div></div>
+            <div class="help">Green: this PC is connected to your relay and phones can reach it. Yellow: connecting, wait a few seconds. Red: the reason is shown. Check the internet connection of this PC, then that the relay server is running (see Relay).</div>
+          </div>
+          <div class="setting">
+            <div class="row"><span class="dot" id="d-hermes"></span><div class="grow"><b>Hermes</b><div class="sub" id="t-hermes"></div></div></div>
+            <div class="help">Green: Hermes Agent answers on this PC. Red: start Hermes. Caduceus only carries requests to Hermes; without it phones connect but get no answers.</div>
+          </div>
+          <div class="setting">
+            <div class="row"><span class="dot" id="d-phones"></span><div class="grow"><b>Phones</b><div class="sub" id="t-phones"></div></div></div>
+            <div class="help">How many paired phones have the app open and connected right now. Pair and remove phones under Phones.</div>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Access</h2>
+          <div class="setting">
+            <div class="row">
+              <div class="grow"><b>Let phones connect</b><div class="sub">Switch off to cut every phone off until you switch it on again.</div></div>
+              <div class="switch"><input type="checkbox" id="active"><span></span></div>
+            </div>
+            <div class="help">Leave on for normal use. Switch off when nobody should reach Hermes, for example while you are away. Pairings are kept: switch it on again and phones reconnect by themselves.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ----- Phones ----- -->
+      <section class="pane hide" id="tab-phones">
+        <div class="card">
+          <h2>Pair a phone</h2>
+          <div id="pair-idle">
+            <p class="sub">Shows a code for the Caduceus app. It works once and then expires.</p>
+            <button class="main" id="pair-start">Show pairing code</button>
+          </div>
+          <div id="pair-live" class="hide center">
+            <div class="qr" id="pair-qr"></div>
+            <div>Open the app on the phone and tap <b>Scan the code</b>.</div>
+            <div class="sub" id="pair-left"></div>
+            <details style="margin-top:8px;text-align:left"><summary>Show the code as text</summary><pre id="pair-code"></pre></details>
+            <p><button id="pair-stop">Cancel</button></p>
+          </div>
+          <div id="pair-done" class="hide">
+            <p><b id="pair-done-text"></b></p>
+            <button id="pair-again">Pair another phone</button>
+          </div>
+          <div class="error hide" id="pair-error"></div>
+          <div class="help">
+            <ol>
+              <li>Install the Caduceus app on the phone and open it.</li>
+              <li>Click <b>Show pairing code</b> here.</li>
+              <li>In the app tap <b>Scan the code</b> and point the camera at the square.</li>
+            </ol>
+            No camera? Open <b>Show the code as text</b> and paste it into the app. Whoever has the code while it is valid can pair, so do not send a picture of it to anyone. Press Cancel to make a shown code useless at once.
+          </div>
+        </div>
+        <div class="card">
+          <h2>Paired phones</h2>
+          <div id="phones"></div>
+          <div class="sub" id="no-phones">No phone is paired yet.</div>
+          <div class="help"><b>Rename</b> gives a phone a name you recognise in this list; nothing changes on the phone. <b>Remove</b> cuts a phone off at once: use it for a phone that was lost, sold or given away. A removed phone can come back only by pairing again.</div>
+        </div>
+      </section>
+
+      <!-- ----- Relay ----- -->
+      <section class="pane hide" id="tab-relay">
+        <div class="card">
+          <h2>This connection</h2>
+          <div class="setting">
+            <div class="sub">Relay address</div><div class="mono" id="relay-addr"></div>
+            <div class="help">The address and port this PC and your phones connect to. It is set when the PC is registered and changes only if you disconnect and connect to another relay.</div>
+          </div>
+          <div class="setting">
+            <div class="sub">ID of this PC on the relay</div><div class="mono" id="pc-id"></div>
+            <div class="help">How the relay tells this PC from others. It is not a secret and it is not a password. It helps when you look for a problem in the relay's log.</div>
+          </div>
+        </div>
+
+        <div id="relay-ssh-slot"></div>
+
+        <div class="card">
+          <h2>Update the relay by hand</h2>
+          <p class="sub">For people who would rather not give this program a login to the server.</p>
+          <details id="manual2"><summary>Show the commands</summary><pre id="manual2-steps"></pre></details>
+          <div class="help">The commands copy the relay program from this PC's Caduceus folder to the server and restart the service. The last one prints an invite code, which you need only when registering another PC.</div>
+        </div>
+
+        <div class="card">
+          <h2>Use another relay</h2>
+          <button class="danger" id="reset">Disconnect from this relay…</button>
+          <div class="help">Only for moving to another server or starting over. It deletes this PC's registration and every pairing, so each phone must be paired again afterwards. The relay program on the server is left as it is. You are asked twice before anything is deleted.</div>
+        </div>
+      </section>
+
+      <!-- ----- Preferences ----- -->
+      <section class="pane hide" id="tab-prefs">
+        <div class="card">
+          <h2>Preferences</h2>
+          <div class="setting">
+            <label for="pcname" style="margin-top:0">Name of this PC, as phones show it when pairing</label>
+            <div class="row"><input type="text" id="pcname" maxlength="64"><button id="pcname-save" class="small">Save</button></div>
+            <div class="help">Type a name and click <b>Save</b>. Use different names if you link more than one PC. A phone that is already paired may keep showing the old name until it is paired again.</div>
+          </div>
+          <div class="setting" id="autostart-row">
+            <div class="row">
+              <div class="grow"><b>Start with Windows</b><div class="sub">Runs in the background next to the clock, so the phone can reach Hermes whenever the PC is on.</div></div>
+              <div class="switch"><input type="checkbox" id="autostart"><span></span></div>
+            </div>
+            <div class="help">On: Caduceus starts when you sign in to Windows and shows only its icon next to the clock; click the icon to open this window. Off: you start it yourself. Caduceus starts Hermes when Hermes is not running, so nothing else has to be opened.</div>
+          </div>
+          <div class="setting">
+            <div class="row">
+              <div class="grow"><b>Pairing code lifetime</b><div class="sub">Minutes until an unused code stops working.</div></div>
+              <input type="number" id="pairmin" min="1" max="60" style="width:80px">
+            </div>
+            <div class="help">From 1 to 60 minutes. Shorter is safer; longer gives you more time to fetch the phone. It applies to the next code you show, not to one already on screen.</div>
+          </div>
+          <div class="setting" id="voice-row">
+            <div class="row">
+              <div class="grow"><b>Make the voice on this PC</b><div class="sub">Answers start a few seconds sooner and need no internet. The voice sounds a little more like a machine.</div></div>
+              <div class="switch"><input type="checkbox" id="voice-on"><span></span></div>
+            </div>
+            <div id="voice-choices"></div>
+            <div class="help" id="voice-help">On: this PC reads the answers aloud itself, with the voices chosen here. Text in a language without a voice here is read by the phone's own voice. Off: the phone's own voice reads everything. Hermes's voice, which by default is a service on the internet, is used only when that is allowed in the settings of the app on the phone.</div>
+            <div class="help hide" id="voice-missing"></div>
+          </div>
+          <div class="error hide" id="prefs-error"></div>
+        </div>
+      </section>
+
+      <!-- ----- Log and about ----- -->
+      <section class="pane hide" id="tab-about">
+        <div class="card">
+          <h2>Activity log</h2>
+          <pre id="log"></pre>
+          <div class="help">The latest things Caduceus did, newest at the bottom. It holds no message text and no passwords. Copy it when you ask someone for help with a problem. It starts empty each time Caduceus starts.</div>
+        </div>
+        <div class="card">
+          <h2>About</h2>
+          <div class="sub" id="version"></div>
+          <p style="margin-top:12px"><button id="quit">Quit Caduceus</button></p>
+          <div class="help">Closing this window does not stop Caduceus: it keeps running next to the clock so phones can connect. <b>Quit Caduceus</b> stops it completely until you start it again.</div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const show = (el, on) => (typeof el === "string" ? $(el) : el).classList.toggle("hide", !on);
+const fmtTime = t => new Date(t * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+const keep = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* not kept */ } } };
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Caduceus": "1" }, body: JSON.stringify(body) };
+  const r = await fetch(path, opt);
+  let j = {};
+  try { j = await r.json(); } catch (e) { /* not JSON */ }
+  if (!r.ok) throw new Error(j.error || ("The request failed (" + r.status + ")"));
+  return j;
+}
+function setError(id, err) { const el = $(id); el.textContent = err ? (err.message || String(err)) : ""; show(el, !!err); }
+function busy(btn, on, text) { btn.disabled = on; if (text !== undefined) btn.textContent = text; }
+
+let state = null, pairing = null, setupView = "menu", touched = {};
+
+// ---------- instructions on or off ----------
+function setHelp(on) {
+  document.body.classList.toggle("nohelp", !on);
+  $("help-toggle").textContent = on ? "Hide instructions" : "Show instructions";
+  keep.set("help", on ? "1" : "0");
+}
+$("help-toggle").addEventListener("click", () => setHelp(document.body.classList.contains("nohelp")));
+setHelp(keep.get("help") !== "0");
+
+// ---------- the parts of the window ----------
+const TABS = ["overview", "phones", "relay", "prefs", "about"];
+function tab(name) {
+  if (!TABS.includes(name)) name = "overview";
+  for (const t of TABS) show("tab-" + t, t === name);
+  document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
+  keep.set("tab", name);
+}
+document.querySelectorAll("#nav button").forEach(b => b.addEventListener("click", () => tab(b.dataset.tab)));
+tab(location.hash.slice(1) || keep.get("tab") || "overview");
+
+// The window used to be narrow. Widen it once so the parts fit side by side.
+try {
+  if (!keep.get("widened") && window.outerWidth && window.outerWidth < 760) { keep.set("widened", "1"); window.resizeTo(940, 760); }
+} catch (e) { /* the window keeps its size */ }
+
+// ---------- first run ----------
+function go(view) {
+  setupView = view;
+  for (const v of ["menu", "invite", "manual", "ssh"]) show("setup-" + v, v === view);
+  if (view === "manual") api("/api/manual").then(m => { $("manual-steps").textContent = m.steps.join("\n\n"); $("manual-unit").textContent = m.unit; });
+  if (view === "ssh") sshStep("form");
+}
+document.querySelectorAll("[data-go]").forEach(b => b.addEventListener("click", () => go(b.dataset.go)));
+
+$("invite-go").addEventListener("click", async e => {
+  setError("invite-error");
+  busy(e.target, true, "Connecting…");
+  try { await api("/api/setup", { invite: $("invite").value, name: $("pcname1").value }); await refresh(); }
+  catch (err) { setError("invite-error", err); }
+  busy(e.target, false, "Connect");
+});
+
+// ---------- the relay server, over SSH ----------
+// One form, two places: during first setup it installs the relay and registers this PC. Once the
+// PC is registered it sits under Relay, and updates or repairs the relay without touching the registration.
+let ssh = {}, sshMode = null;
+function sshStep(step) {
+  for (const s of ["form", "key-step", "plan-step", "run-step"]) show("ssh-" + s, s === step);
+}
+function mountSSH(update) {
+  const mode = update ? "update" : "setup";
+  if (sshMode === mode) return;
+  sshMode = mode;
+  const card = $("setup-ssh");
+  (update ? $("relay-ssh-slot") : $("setup")).appendChild(card);
+  show(card, update || setupView === "ssh");
+  $("ssh-title").textContent = update ? "Relay server (optional)" : "Install the relay on my server";
+  show("ssh-intro-update", update);
+  show("relay-port-box", !update); show("ssh-name-box", !update); show("ssh-back0", !update);
+  show("ssh-host-help-setup", !update); show("ssh-host-help-update", update);
+  $("ssh-host").readOnly = update;
+  ssh = {};
+  sshStep("form");
+}
+function sshTarget() {
+  const key = document.querySelector("input[name=auth]:checked").value === "key";
+  return {
+    host: $("ssh-host").value.trim(), port: +$("ssh-port").value || 22, user: $("ssh-user").value.trim(),
+    password: key ? "" : $("ssh-password").value, key_file: key ? $("ssh-key").value.trim() : "", passphrase: key ? $("ssh-passphrase").value : "",
+    relay_port: +$("relay-port").value || 47900, fingerprint: ssh.fingerprint || "", open_firewall: $("ssh-fw").checked,
+  };
+}
+function authChanged() {
+  const key = document.querySelector("input[name=auth]:checked").value === "key";
+  show("auth-password", !key); show("auth-key", key);
+}
+document.querySelectorAll("input[name=auth]").forEach(r => r.addEventListener("change", () => { touched.sshAuth = true; authChanged(); }));
+for (const id of ["ssh-host", "ssh-port", "ssh-user", "ssh-key"]) $(id).addEventListener("input", () => { touched[id] = true; });
+
+$("ssh-next").addEventListener("click", async e => {
+  setError("ssh-error");
+  if (!$("ssh-host").value.trim()) return setError("ssh-error", "Give the server address.");
+  if (!$("ssh-user").value.trim()) return setError("ssh-error", "Give the SSH user name.");
+  busy(e.target, true, "Contacting the server…");
+  try {
+    ssh = {};
+    const k = await api("/api/ssh/hostkey", sshTarget());
+    ssh.fingerprint = k.fingerprint;
+    $("ssh-fp").textContent = k.fingerprint + "  (" + k.type + ")";
+    $("ssh-fp-note").textContent = k.known === "match"
+      ? "This PC has connected to this server before, and the key is the same as then."
+      : k.known === "changed"
+      ? "Warning: this PC has connected to this address before and the key was different. Continue only if you reinstalled the server or changed its keys."
+      : "This PC has not connected to this server before. To be sure, compare with the fingerprint your hosting panel shows, or with the output of: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on the server.";
+    sshStep("key-step");
+  } catch (err) { setError("ssh-error", err); }
+  busy(e.target, false, "Check the server");
+});
+$("ssh-back1").addEventListener("click", () => sshStep("form"));
+$("ssh-back2").addEventListener("click", () => sshStep("form"));
+$("ssh-back3").addEventListener("click", () => sshStep("form"));
+
+async function sshCheck() {
+  const p = await api("/api/ssh/check", sshTarget());
+  ssh.probe = p;
+  const update = sshMode === "update";
+  $("ssh-found").textContent = "Logged in. " + (p.os || "Linux") + ", " + (p.arch || "unknown processor") +
+    (p.installed ? (p.service_active ? ". A Caduceus relay is running there." : ". A Caduceus relay is installed there but not running.") : ". No relay there yet.");
+  $("ssh-problems").textContent = (p.problems || []).join(" ");
+  const ok = !(p.problems && p.problems.length);
+  show("ssh-plan-box", ok); show("ssh-install", ok);
+  const list = $("ssh-plan"); list.textContent = "";
+  for (const line of p.plan || []) { const li = document.createElement("li"); li.textContent = line; list.appendChild(li); }
+  show("ssh-fw-row", ok && p.firewall && !p.firewall_open);
+  show("ssh-reuse", !update && p.installed && p.service_active);
+  $("ssh-install").textContent = update ? (p.installed ? "Update the relay" : "Install the relay") : (p.installed ? "Reinstall" : "Install");
+}
+$("ssh-trust").addEventListener("click", async e => {
+  setError("ssh-error2");
+  busy(e.target, true, "Logging in…");
+  try { await sshCheck(); sshStep("plan-step"); } catch (err) { setError("ssh-error2", err); }
+  busy(e.target, false, "This is my server");
+});
+$("ssh-fw").addEventListener("change", () => sshCheck().catch(err => setError("ssh-error3", err)));
+
+async function sshRun(reuse) {
+  setError("ssh-error3"); setError("ssh-error4");
+  const update = sshMode === "update";
+  try {
+    await api("/api/ssh/install", Object.assign(sshTarget(), { reuse_only: reuse, name: $("pcname2").value }));
+  } catch (err) { return setError("ssh-error3", err); }
+  $("ssh-password").value = ""; $("ssh-passphrase").value = "";
+  show("ssh-back3", false); show("ssh-done", false);
+  $("ssh-back3").textContent = "Back";
+  sshStep("run-step");
+  const poll = async () => {
+    const j = await api("/api/ssh/job");
+    const log = $("ssh-log"); log.textContent = "";
+    for (const line of j.lines) { const li = document.createElement("li"); li.textContent = line; log.appendChild(li); }
+    if (!j.done) return setTimeout(poll, 700);
+    if (j.error) { setError("ssh-error4", j.error); show("ssh-back3", true); }
+    else if (update) { show("ssh-done", true); $("ssh-back3").textContent = "Close"; show("ssh-back3", true); refresh(); }
+    else { await refresh(); }
+  };
+  poll();
+}
+$("ssh-install").addEventListener("click", () => sshRun(false));
+$("ssh-reuse").addEventListener("click", () => sshRun(true));
+
+$("manual2").addEventListener("toggle", e => {
+  if (!e.target.open) return;
+  const host = ((state && state.ssh && state.ssh.host) || "").trim();
+  api("/api/manual" + (host ? "?host=" + encodeURIComponent(host) : "")).then(m => { $("manual2-steps").textContent = m.steps.join("\n\n"); });
+});
+
+// ---------- normal use ----------
+$("active").addEventListener("change", e => api("/api/prefs", { paused: !e.target.checked }).then(refresh));
+$("autostart").addEventListener("change", e => api("/api/prefs", { autostart: e.target.checked }).then(refresh).catch(err => { setError("prefs-error", err); refresh(); }));
+$("pairmin").addEventListener("change", e => api("/api/prefs", { pair_minutes: +e.target.value }).then(refresh));
+$("voice-on").addEventListener("change", e => api("/api/prefs", { voice_on: e.target.checked }).then(refresh).catch(err => { setError("prefs-error", err); refresh(); }));
+const LANGUAGES = { ru: "Russian", en: "English", uk: "Ukrainian", de: "German", es: "Spanish", fr: "French", zh: "Chinese" };
+let voiceShown = "";
+// "ru_RU-irina-medium" is shown as "Irina (medium)".
+function voiceLabel(n) {
+  const p = n.split("-");
+  if (p.length < 2) return n;
+  return p[1].replace(/_/g, " ").replace(/^./, c => c.toUpperCase()) + (p[2] ? " (" + p[2] + ")" : "");
+}
+function renderVoice(v) {
+  v = v || {};
+  show("voice-choices", !!v.installed); show("voice-help", !!v.installed); show("voice-missing", !v.installed);
+  $("voice-on").disabled = !v.installed;
+  $("voice-on").checked = !!v.on && !!v.installed;
+  if (!v.installed) {
+    $("voice-missing").textContent = "No voice is installed on this PC yet. It needs the free program Piper and at least one voice in the folder " + (v.folder || "") + ".";
+    return;
+  }
+  const key = JSON.stringify([v.voices, v.chosen]);
+  if (key === voiceShown) return; // drawn already: a list that is open must not be drawn again
+  voiceShown = key;
+  const box = $("voice-choices"); box.textContent = "";
+  for (const lang of Object.keys(v.voices).sort()) {
+    const row = document.createElement("div"); row.className = "row"; row.style.marginTop = "8px";
+    const name = document.createElement("div"); name.className = "grow"; name.textContent = LANGUAGES[lang] || lang;
+    const pick = document.createElement("select"); pick.style.width = "auto";
+    for (const n of v.voices[lang]) { const o = document.createElement("option"); o.value = n; o.textContent = voiceLabel(n); o.selected = n === v.chosen[lang]; pick.appendChild(o); }
+    pick.addEventListener("change", () => api("/api/prefs", { voice_lang: lang, voice_name: pick.value }).then(refresh));
+    const hear = document.createElement("button"); hear.className = "small"; hear.textContent = "Listen";
+    hear.addEventListener("click", async () => {
+      hear.disabled = true;
+      try { const j = await api("/api/voice/sample", { name: pick.value }); await new Audio("data:audio/wav;base64," + j.wav).play(); }
+      catch (err) { setError("prefs-error", err); }
+      hear.disabled = false;
+    });
+    row.appendChild(name); row.appendChild(pick); row.appendChild(hear); box.appendChild(row);
+  }
+}
+$("pcname").addEventListener("input", () => { touched.name = true; });
+$("pcname-save").addEventListener("click", async () => {
+  setError("prefs-error");
+  try { await api("/api/prefs", { name: $("pcname").value }); touched.name = false; await refresh(); } catch (err) { setError("prefs-error", err); }
+});
+
+$("pair-start").addEventListener("click", startPair);
+$("pair-again").addEventListener("click", startPair);
+async function startPair() {
+  setError("pair-error");
+  try {
+    const before = new Set((state.phones || []).map(p => p.id));
+    const p = await api("/api/pair/start", {});
+    pairing = { expires: p.expires, before };
+    $("pair-qr").innerHTML = p.svg; // drawn by this program itself, never by anything from outside
+    $("pair-code").textContent = p.code;
+    show("pair-idle", false); show("pair-done", false); show("pair-live", true);
+    tick();
+  } catch (err) { setError("pair-error", err); }
+}
+$("pair-stop").addEventListener("click", async () => { await api("/api/pair/stop", {}); endPair(""); });
+function endPair(text) {
+  pairing = null;
+  $("pair-qr").textContent = ""; $("pair-code").textContent = "";
+  show("pair-live", false); show("pair-idle", !text); show("pair-done", !!text);
+  $("pair-done-text").textContent = text;
+}
+function tick() {
+  if (!pairing) return;
+  const left = pairing.expires - Math.floor(Date.now() / 1000);
+  if (left <= 0) return endPair("The code expired without being used.");
+  $("pair-left").textContent = "Valid for " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+  setTimeout(tick, 1000);
+}
+
+$("reset").addEventListener("click", async () => {
+  if (!confirm("Disconnect this PC from the relay?\n\nEvery paired phone stops working and must be paired again after you connect to a relay.")) return;
+  if (!confirm("This cannot be undone. Delete the connection now?")) return;
+  await api("/api/reset", { confirm: "forget everything" });
+  endPair(""); go("menu"); refresh();
+});
+$("quit").addEventListener("click", async () => {
+  if (!confirm("Quit Caduceus? Phones cannot reach Hermes until you start it again.")) return;
+  await api("/api/quit", {});
+  document.body.textContent = "Caduceus has been closed. You can close this window.";
+});
+
+function dot(id, kind) { $(id).className = "dot " + kind; }
+
+// fillSSH puts what is remembered about the server into fields the user has not typed in.
+function fillSSH(s) {
+  const m = s.ssh || {};
+  if (s.setup) $("ssh-host").value = m.host || "";
+  else if (!touched["ssh-host"] && m.host && !$("ssh-host").value) $("ssh-host").value = m.host;
+  if (!touched["ssh-port"] && m.port) $("ssh-port").value = m.port;
+  if (!touched["ssh-user"] && m.user) $("ssh-user").value = m.user;
+  if (!touched["ssh-key"] && m.key_file) $("ssh-key").value = m.key_file;
+  if (!touched.sshAuth && m.key_file) {
+    document.querySelector("input[name=auth][value=key]").checked = true;
+    authChanged();
+  }
+}
+
+function render(s) {
+  state = s;
+  show("setup", !s.setup); show("home", !!s.setup);
+  $("version").textContent = "Caduceus Desktop " + s.version;
+  mountSSH(!!s.setup);
+  fillSSH(s);
+  if (!s.setup) {
+    if (!$("pcname1").value && !touched.n1) $("pcname1").value = s.host || "";
+    return;
+  }
+  // relay
+  const r = s.relay || {};
+  if (s.paused) { dot("d-relay", ""); $("t-relay").textContent = "Paused"; }
+  else if (s.failure) { dot("d-relay", "bad"); $("t-relay").textContent = s.failure; }
+  else if (r.connected) { dot("d-relay", "good"); $("t-relay").textContent = "Connected to " + r.addr; }
+  else { dot("d-relay", r.error ? "bad" : "warn"); $("t-relay").textContent = r.error ? ("Not connected: " + r.error) : ("Connecting to " + r.addr); }
+  // hermes
+  const h = s.hermes;
+  if (s.paused || !h) { dot("d-hermes", ""); $("t-hermes").textContent = s.paused ? "Not checked while paused" : "Checking"; }
+  else if (!h.known) { dot("d-hermes", "warn"); $("t-hermes").textContent = "Checking"; }
+  else if (h.ok) { dot("d-hermes", "good"); $("t-hermes").textContent = "Running on this PC"; }
+  else { dot("d-hermes", "bad"); $("t-hermes").textContent = h.error || "Not running"; }
+  // phones
+  const phones = s.phones || [], online = phones.filter(p => p.online).length;
+  dot("d-phones", online ? "good" : "");
+  $("t-phones").textContent = phones.length ? (online + " connected now, " + phones.length + " paired") : "None paired yet";
+  $("nav-phones").textContent = phones.length ? "· " + phones.length : "";
+  $("active").checked = !s.paused;
+
+  const box = $("phones"); box.textContent = "";
+  for (const p of phones) {
+    const row = document.createElement("div"); row.className = "row";
+    const d = document.createElement("span"); d.className = "dot " + (p.online ? "good" : "");
+    const mid = document.createElement("div"); mid.className = "grow";
+    const name = document.createElement("b"); name.textContent = p.name || "Phone";
+    const sub = document.createElement("div"); sub.className = "sub";
+    sub.textContent = (p.online ? "Connected now" : "Not connected") + " · paired " + fmtTime(p.added) + " · " + p.id;
+    mid.append(name, sub);
+    const ren = document.createElement("button"); ren.className = "small"; ren.textContent = "Rename";
+    ren.addEventListener("click", async () => {
+      const n = prompt("Name for this phone", p.name || "");
+      if (n === null) return;
+      await api("/api/phones/rename", { id: p.id, name: n }); refresh();
+    });
+    const del = document.createElement("button"); del.className = "small danger"; del.textContent = "Remove";
+    del.addEventListener("click", async () => {
+      if (!confirm("Remove " + (p.name || "this phone") + "?\n\nIt is cut off at once and must be paired again to come back.")) return;
+      await api("/api/phones/remove", { id: p.id }); refresh();
+    });
+    row.append(d, mid, ren, del); box.appendChild(row);
+  }
+  show("no-phones", !phones.length);
+
+  // a phone used the code
+  if (pairing && !(s.pairing && s.pairing.open)) {
+    const fresh = phones.find(p => !pairing.before.has(p.id));
+    endPair(fresh ? ("Paired with " + (fresh.name || "the phone") + ".") : "");
+  }
+
+  if (!touched.name && document.activeElement !== $("pcname")) $("pcname").value = s.name || "";
+  renderVoice(s.voice);
+  show("autostart-row", s.prefs.autostart_supported);
+  $("autostart").checked = !!s.prefs.autostart;
+  if (document.activeElement !== $("pairmin")) $("pairmin").value = s.prefs.pair_minutes;
+  $("relay-addr").textContent = r.addr || "";
+  $("pc-id").textContent = s.id || "";
+  const log = $("log"), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+  log.textContent = (s.log || []).join("\n");
+  if (atEnd) log.scrollTop = log.scrollHeight;
+}
+
+async function refresh() {
+  try { render(await api("/api/state")); $("tagline").textContent = "Your phone's private line to Hermes on this PC"; }
+  catch (err) { $("tagline").textContent = "Caduceus is not running. Start it again from the Start menu."; }
+}
+$("pcname1").addEventListener("input", () => { touched.n1 = true; });
+go("menu");
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

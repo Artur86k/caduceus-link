@@ -1,0 +1,22 @@
+# built programs and local tool chains
+bin/
+.tools/
+*.exe
+*.so
+__pycache__/
+
+# settings and keys of a local relay, agent or test client
+relay.json
+agent.json
+client.json
+*.lock
+*.tmp
+
+# working folder of the developer: logs, recordings, test scripts
+.run/
+*.zip
+pair-phone.bat
+
+# source material that is not part of the project
+/Golden Caduceus Tech Icon.png
+/hermes_relay_decentralized_fcm_architecture.md

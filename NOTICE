@@ -1,0 +1,9 @@
+Caduceus Link
+Copyright 2026 The Caduceus Link authors
+
+This product includes the echo canceller of SpeexDSP 1.2.1 (third_party/speexdsp),
+Copyright Jean-Marc Valin, Xiph.Org Foundation and others, under a BSD-style licence:
+see third_party/speexdsp/COPYING.
+
+Programs built from this source link the libraries named in ARCHITECTURE.md, section 13,
+each under its own licence.

@@ -1,0 +1,709 @@
+// Package core is everything the phone app does that is not a screen: it keeps the encrypted link
+// to the PC up, holds one WebSocket to the Hermes gateway, sends requests, delivers events, and
+// moves files. The Android app drives it through the thin binding in caduceus/mobile; on a
+// computer the same code backs "caduceus client chat".
+//
+// Nothing here knows a Hermes password or ticket. The PC agent adds those on its side.
+package core
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"caduceus/internal/client"
+	"caduceus/internal/ws"
+)
+
+// Service is the PC service the app talks to.
+const Service = "hermes"
+
+// Link states reported to the app.
+const (
+	StateStopped    = "stopped"
+	StateConnecting = "connecting"
+	StateOnline     = "online"
+	StateOffline    = "offline"
+)
+
+const (
+	hermesProtocol = "hermes-gateway-v1"
+	maxBackoff     = 15 * time.Second
+	dialTimeout    = 30 * time.Second
+	// MaxAttachment is the largest file the app sends to the PC in one piece.
+	MaxAttachment = 25 << 20
+)
+
+// Sink receives everything that happens without being asked for: link state changes and Hermes events.
+// Each call carries one JSON object. Calls come from background goroutines, one at a time.
+// Event must return quickly and must not call back into the Core: hand the text to another thread.
+type Sink interface {
+	Event(json string)
+}
+
+type rpcReply struct {
+	result json.RawMessage
+	err    error
+}
+
+// Core is one paired device's connection to its PC.
+type Core struct {
+	dir  string
+	sink Sink
+
+	sinkMu sync.Mutex // keeps events in order
+
+	mu      sync.Mutex
+	state   string
+	detail  string
+	cancel  context.CancelFunc
+	done    chan struct{}
+	wake    chan struct{}
+	sess    *client.Session
+	sock    *ws.Conn
+	nextID  int64
+	pending map[int64]chan rpcReply
+
+	speech       *speech // the answer being spoken, if any
+	speechSeq    int64
+	voiceKnown   string                        // the voice Hermes speaks with, as last found out
+	voiceKnownAt time.Time                     // and when
+	phoneVoices  map[string]bool               // languages the phone's own voice speaks; nil while not known
+	speakOnPhone bool                          // the phone's own voice speaks, not the voice of Hermes
+	onlineVoice  bool                          // the user allowed Hermes's voice, which may be a service on the internet
+	localVoice   localVoice                    // the voice made on the PC, as last found out
+	plainSpeak   bool                          // the PC runs an agent from before the local voice: Hermes's voice is asked at its own path
+	waking       bool                          // a request to load the model is on its way
+	raw          map[string]context.CancelFunc // answers being written in chats with the model alone
+	audio        *audioQueue
+	listener     *listener // the conversation being listened to, if any
+
+	transport *http.Transport
+	httpc     *http.Client
+}
+
+// New prepares a core that keeps its settings in dir. It does not connect yet.
+func New(dir string, sink Sink) *Core {
+	c := &Core{dir: dir, sink: sink, state: StateStopped, pending: map[int64]chan rpcReply{}, wake: make(chan struct{}, 1), audio: newAudioQueue()}
+	c.transport = &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			c.mu.Lock()
+			s := c.sess
+			c.mu.Unlock()
+			if s == nil || s.Closed() {
+				return nil, errors.New("not connected to the PC")
+			}
+			return s.OpenFast(Service)
+		},
+		MaxIdleConnsPerHost:   4,
+		IdleConnTimeout:       30 * time.Second,
+		ResponseHeaderTimeout: 10 * time.Minute, // speech and transcription answer only when they are done
+	}
+	c.httpc = &http.Client{Transport: c.transport}
+	return c
+}
+
+func (c *Core) emit(v any) {
+	if c.sink == nil {
+		return
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	c.sinkMu.Lock()
+	c.sink.Event(string(b))
+	c.sinkMu.Unlock()
+}
+
+func (c *Core) setState(state, detail string) {
+	c.mu.Lock()
+	changed := c.state != state || c.detail != detail
+	c.state, c.detail = state, detail
+	c.mu.Unlock()
+	if changed {
+		c.emit(map[string]any{"t": "state", "state": state, "detail": detail})
+	}
+}
+
+// State returns the current link state and, when offline, the reason in plain words.
+func (c *Core) State() (state, detail string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.state, c.detail
+}
+
+// Paired reports whether this device has been paired with a PC.
+func (c *Core) Paired() bool {
+	_, err := client.Load(c.dir)
+	return err == nil
+}
+
+// Info describes the pairing: the PC's name, the relay address and this device's ID.
+type Info struct {
+	Paired   bool   `json:"paired"`
+	PC       string `json:"pc,omitempty"`
+	Relay    string `json:"relay,omitempty"`
+	DeviceID string `json:"device_id,omitempty"`
+	Name     string `json:"name,omitempty"`
+}
+
+func (c *Core) Info() Info {
+	cfg, err := client.Load(c.dir)
+	if err != nil {
+		return Info{}
+	}
+	return Info{Paired: true, PC: cfg.AgentName, Relay: cfg.RelayAddr, DeviceID: client.DeviceID(cfg), Name: cfg.Name}
+}
+
+// Pair uses a pairing code from the PC ("caduceus agent pair") once and saves the result.
+func (c *Core) Pair(code, deviceName string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	_, s, err := client.Pair(ctx, c.dir, strings.TrimSpace(code), deviceName)
+	if err != nil {
+		return err
+	}
+	s.Close()
+	return nil
+}
+
+// Forget stops the link and deletes this device's key. The PC keeps listing the device until it is revoked there.
+func (c *Core) Forget() error {
+	c.Stop()
+	return client.Remove(c.dir)
+}
+
+// Start begins keeping the link up in the background. It returns at once.
+func (c *Core) Start() error {
+	cfg, err := client.Load(c.dir)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	if c.cancel != nil {
+		c.mu.Unlock()
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c.cancel, c.done = cancel, make(chan struct{})
+	done := c.done
+	c.mu.Unlock()
+	go c.run(ctx, cfg, done)
+	return nil
+}
+
+// Stop closes the link and waits until the background work has ended.
+func (c *Core) Stop() {
+	c.mu.Lock()
+	cancel, done := c.cancel, c.done
+	c.cancel, c.done = nil, nil
+	sess := c.sess
+	c.mu.Unlock()
+	if cancel == nil {
+		return
+	}
+	cancel()
+	if sess != nil {
+		sess.Close()
+	}
+	<-done
+}
+
+// Reconnect drops the current connection, if any, and dials again without waiting.
+// The app calls it when the phone changes network or comes back from sleep.
+func (c *Core) Reconnect() {
+	c.mu.Lock()
+	sess := c.sess
+	c.mu.Unlock()
+	if sess != nil {
+		sess.Close()
+	}
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (c *Core) run(ctx context.Context, cfg client.Config, done chan struct{}) {
+	defer close(done)
+	defer c.setState(StateStopped, "")
+	backoff := time.Second
+	for ctx.Err() == nil {
+		c.setState(StateConnecting, "")
+		began := time.Now()
+		err := c.serve(ctx, cfg)
+		if ctx.Err() != nil {
+			return
+		}
+		c.setState(StateOffline, plain(err))
+		if time.Since(began) > time.Minute {
+			backoff = time.Second
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.wake:
+			backoff = time.Second
+		case <-time.After(backoff):
+		}
+		if backoff *= 2; backoff > maxBackoff {
+			backoff = maxBackoff
+		}
+	}
+}
+
+// plain turns an error into a sentence for the status line.
+func plain(err error) string {
+	if err == nil {
+		return "connection closed"
+	}
+	var se *ws.StatusError
+	if errors.As(err, &se) {
+		if se.Code == http.StatusBadGateway {
+			return "Hermes is not running on the PC"
+		}
+		return fmt.Sprintf("Hermes refused the connection (HTTP %d)", se.Code)
+	}
+	if errors.Is(err, ws.ErrClosed) || errors.Is(err, io.EOF) {
+		return "connection closed"
+	}
+	return err.Error()
+}
+
+// serve makes one connection and stays in it until it ends.
+func (c *Core) serve(ctx context.Context, cfg client.Config) error {
+	dctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	sess, err := client.Connect(dctx, cfg, "")
+	cancel()
+	if err != nil {
+		return err
+	}
+	defer sess.Close()
+	// Stop and Reconnect end this connection by closing the session, whatever it is doing at that moment.
+	unhook := context.AfterFunc(ctx, func() { sess.Close() })
+	defer unhook()
+	c.mu.Lock()
+	c.sess = sess
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.sess = nil
+		c.mu.Unlock()
+		c.transport.CloseIdleConnections()
+		c.SpeakStop()
+	}()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	stream, err := sess.OpenFast(Service)
+	if err != nil {
+		return err
+	}
+	sock, err := ws.Dial(stream, Service, "/api/ws", []string{hermesProtocol}, dialTimeout)
+	if err != nil {
+		stream.Close()
+		return err
+	}
+	defer sock.Close()
+	if sock.Subprotocol != hermesProtocol {
+		return errors.New("the PC runs a Hermes version this app does not understand")
+	}
+
+	// The gateway speaks first.
+	sock.SetReadDeadline(time.Now().Add(dialTimeout))
+	_, first, err := sock.Read()
+	if err != nil {
+		return err
+	}
+	sock.SetReadDeadline(time.Time{})
+	var hello struct {
+		Params struct {
+			Type string `json:"type"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(first, &hello) != nil || hello.Params.Type != "gateway.ready" {
+		return errors.New("unexpected first message from Hermes")
+	}
+
+	c.mu.Lock()
+	c.sock = sock
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.sock = nil
+		waiting := c.pending
+		c.pending = map[int64]chan rpcReply{}
+		c.mu.Unlock()
+		for _, ch := range waiting {
+			ch <- rpcReply{err: errors.New("connection lost")}
+		}
+	}()
+	c.setState(StateOnline, "")
+
+	for {
+		_, data, err := sock.Read()
+		if err != nil {
+			return err
+		}
+		c.dispatch(data)
+	}
+}
+
+func (c *Core) dispatch(data []byte) {
+	var m struct {
+		ID     *int64          `json:"id"`
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+		Result json.RawMessage `json:"result"`
+		Error  *struct {
+			Code    int             `json:"code"`
+			Message string          `json:"message"`
+			Data    json.RawMessage `json:"data"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(data, &m) != nil {
+		return
+	}
+	if m.ID != nil && m.Method == "" {
+		c.mu.Lock()
+		ch := c.pending[*m.ID]
+		delete(c.pending, *m.ID)
+		c.mu.Unlock()
+		if ch == nil {
+			return
+		}
+		if m.Error != nil {
+			ch <- rpcReply{err: &RPCError{Code: m.Error.Code, Message: m.Error.Message, Data: string(m.Error.Data)}}
+			return
+		}
+		ch <- rpcReply{result: m.Result}
+		return
+	}
+	if m.Method == "event" {
+		c.emit(map[string]any{"t": "event", "e": m.Params})
+		return
+	}
+	// Anything else the gateway sends on its own is passed on as it is.
+	c.emit(map[string]any{"t": "message", "m": json.RawMessage(data)})
+}
+
+// RPCError is a refusal from Hermes.
+type RPCError struct {
+	Code    int
+	Message string
+	Data    string
+}
+
+func (e *RPCError) Error() string {
+	if e.Data != "" && e.Data != "null" {
+		return fmt.Sprintf("Hermes: %s (%d) %s", e.Message, e.Code, e.Data)
+	}
+	return fmt.Sprintf("Hermes: %s (%d)", e.Message, e.Code)
+}
+
+// Call sends one request to Hermes and waits for its answer. params is a JSON object, or empty.
+func (c *Core) Call(method string, params json.RawMessage, timeout time.Duration) (json.RawMessage, error) {
+	if len(bytes.TrimSpace(params)) == 0 {
+		params = json.RawMessage("{}")
+	}
+	if !json.Valid(params) {
+		return nil, errors.New("params is not valid JSON")
+	}
+	c.mu.Lock()
+	sock := c.sock
+	if sock == nil {
+		c.mu.Unlock()
+		return nil, errors.New("not connected to the PC")
+	}
+	c.nextID++
+	id := c.nextID
+	ch := make(chan rpcReply, 1)
+	c.pending[id] = ch
+	c.mu.Unlock()
+
+	frame, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+	drop := func() {
+		c.mu.Lock()
+		delete(c.pending, id)
+		c.mu.Unlock()
+	}
+	if err := sock.WriteText(frame); err != nil {
+		drop()
+		return nil, errors.New("connection lost")
+	}
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	select {
+	case r := <-ch:
+		return r.result, r.err
+	case <-t.C:
+		drop()
+		return nil, errors.New("Hermes did not answer in time")
+	}
+}
+
+// HTTPError is a refusal from one of Hermes's HTTP endpoints.
+type HTTPError struct {
+	Status int
+	Body   string
+}
+
+func (e *HTTPError) Error() string {
+	var d struct {
+		Detail any `json:"detail"`
+	}
+	if json.Unmarshal([]byte(e.Body), &d) == nil && d.Detail != nil {
+		if s, ok := d.Detail.(string); ok {
+			return s
+		}
+	}
+	if e.Status == http.StatusBadGateway {
+		return "Hermes is not running on the PC"
+	}
+	return fmt.Sprintf("Hermes answered HTTP %d", e.Status)
+}
+
+func (c *Core) do(method, path string, body []byte, ctype string) (*http.Response, error) {
+	if !strings.HasPrefix(path, "/") {
+		return nil, errors.New("path must start with /")
+	}
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequest(method, "http://"+Service+path, rd)
+	if err != nil {
+		return nil, err
+	}
+	if body != nil && ctype != "" {
+		req.Header.Set("Content-Type", ctype)
+	}
+	resp, err := c.httpc.Do(req)
+	if err != nil {
+		return nil, errors.New("request failed: " + plainHTTP(err))
+	}
+	if resp.StatusCode >= 400 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		resp.Body.Close()
+		return nil, &HTTPError{Status: resp.StatusCode, Body: string(b)}
+	}
+	return resp, nil
+}
+
+func plainHTTP(err error) string {
+	if strings.Contains(err.Error(), "not connected to the PC") {
+		return "not connected to the PC"
+	}
+	return err.Error()
+}
+
+// PostJSON sends a JSON body to a Hermes HTTP endpoint and returns the JSON answer.
+func (c *Core) PostJSON(path string, body []byte) ([]byte, error) {
+	resp, err := c.do(http.MethodPost, path, body, "application/json")
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	return io.ReadAll(resp.Body)
+}
+
+// Get fetches a Hermes HTTP path and returns the body.
+func (c *Core) Get(path string) ([]byte, error) {
+	resp, err := c.do(http.MethodGet, path, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	return io.ReadAll(resp.Body)
+}
+
+// GetToFile fetches a Hermes HTTP path into a file and returns its content type. Meant for large files.
+func (c *Core) GetToFile(path, dest string) (string, error) {
+	resp, err := c.do(http.MethodGet, path, nil, "")
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	tmp := dest + ".part"
+	f, err := os.Create(tmp)
+	if err != nil {
+		return "", err
+	}
+	_, err = io.Copy(f, resp.Body)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return "", err
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		os.Remove(tmp)
+		return "", err
+	}
+	return resp.Header.Get("Content-Type"), nil
+}
+
+// AttachFile sends a picture from the phone to a Hermes session. The answer is Hermes's own:
+// a JSON object with the path on the PC and the type, ready to go into "prompt.submit".
+func (c *Core) AttachFile(sessionID, file, name string) (json.RawMessage, error) {
+	fi, err := os.Stat(file)
+	if err != nil {
+		return nil, err
+	}
+	if fi.Size() > MaxAttachment {
+		return nil, errors.New("the file is larger than 25 MB")
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	if name == "" {
+		name = filepath.Base(file)
+	}
+	params, _ := json.Marshal(map[string]any{"session_id": sessionID, "content_base64": base64.StdEncoding.EncodeToString(b), "filename": name})
+	return c.Call("image.attach_bytes", params, 2*time.Minute)
+}
+
+// AttachDocument sends a file that is not a picture from the phone to a Hermes session: a text,
+// a PDF, a table, anything. Hermes keeps it in its folder of attachments and answers with a JSON
+// object. Its "ref_text" is the words that point to the file and go into the message; its "path"
+// is where the file lies on the PC. Hermes reads a text file itself and opens anything else with
+// its tools. A chat of another profile than the main one is named with profile.
+func (c *Core) AttachDocument(sessionID, file, name, kind, profile string) (json.RawMessage, error) {
+	fi, err := os.Stat(file)
+	if err != nil {
+		return nil, err
+	}
+	if fi.Size() > MaxAttachment {
+		return nil, errors.New("the file is larger than 25 MB")
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	if name == "" {
+		name = filepath.Base(file)
+	}
+	if kind == "" || strings.ContainsAny(kind, ";, \t\r\n") {
+		kind = "application/octet-stream"
+	}
+	p := map[string]any{"session_id": sessionID, "name": name, "data_url": "data:" + kind + ";base64," + base64.StdEncoding.EncodeToString(b)}
+	if profile != "" {
+		p["profile"] = profile
+	}
+	params, _ := json.Marshal(p)
+	return c.Call("file.attach", params, 5*time.Minute)
+}
+
+// ForgetFiles asks the PC to delete files this phone sent to Hermes, by the paths Hermes gave for
+// them. It is how a temporary chat leaves nothing of the user's behind. The PC deletes only
+// what lies in Hermes's folders of uploads.
+func (c *Core) ForgetFiles(paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	body, _ := json.Marshal(map[string]any{"paths": paths})
+	_, err := c.PostJSON("/caduceus/forget", body)
+	return err
+}
+
+// Transcribe sends a voice recording to the PC and returns the text Hermes heard.
+func (c *Core) Transcribe(file, mime string) (string, error) {
+	fi, err := os.Stat(file)
+	if err != nil {
+		return "", err
+	}
+	if fi.Size() > MaxAttachment {
+		return "", errors.New("the recording is larger than 25 MB")
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return "", err
+	}
+	return c.TranscribeBytes(b, mime)
+}
+
+// TranscribeBytes is Transcribe for a recording that is already in memory.
+func (c *Core) TranscribeBytes(b []byte, mime string) (string, error) {
+	body, _ := json.Marshal(map[string]string{"data_url": "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(b), "mime_type": mime})
+	out, err := c.PostJSON("/api/audio/transcribe", body)
+	if err != nil {
+		return "", err
+	}
+	var r struct {
+		OK         bool   `json:"ok"`
+		Transcript string `json:"transcript"`
+	}
+	if err := json.Unmarshal(out, &r); err != nil {
+		return "", errors.New("unexpected answer from Hermes")
+	}
+	return strings.TrimSpace(r.Transcript), nil
+}
+
+// ErrNoVoice is what Speak returns when nobody on the PC may read the text: the PC has no voice
+// of its own for it, and the user did not allow Hermes's voice.
+var ErrNoVoice = errors.New("The PC has no voice of its own for this text, and a voice from the internet is not allowed in the settings")
+
+// Speak asks the PC to read text aloud and saves the audio next to destBase, adding the right
+// extension. It returns the full file name. The voice made on the PC reads it when it can;
+// Hermes's voice is asked only when the user allowed it.
+func (c *Core) Speak(text, destBase string) (string, error) {
+	body, _ := json.Marshal(map[string]string{"text": text})
+	out, err := c.localSpeech(body)
+	if out == nil {
+		c.mu.Lock()
+		online := c.onlineVoice
+		c.mu.Unlock()
+		if !online {
+			return "", ErrNoVoice
+		}
+		out, err = c.hermesSpeech(body)
+	}
+	if err != nil {
+		return "", err
+	}
+	var r struct {
+		DataURL  string `json:"data_url"`
+		MimeType string `json:"mime_type"`
+	}
+	if err := json.Unmarshal(out, &r); err != nil {
+		return "", errors.New("unexpected answer from Hermes")
+	}
+	_, enc, ok := strings.Cut(r.DataURL, ",")
+	if !ok {
+		return "", errors.New("Hermes returned no audio")
+	}
+	audio, err := base64.StdEncoding.DecodeString(enc)
+	if err != nil || len(audio) == 0 {
+		return "", errors.New("Hermes returned no audio")
+	}
+	ext := ".mp3"
+	switch strings.ToLower(strings.TrimSpace(strings.Split(r.MimeType, ";")[0])) {
+	case "audio/ogg":
+		ext = ".ogg"
+	case "audio/wav", "audio/x-wav", "audio/wave":
+		ext = ".wav"
+	case "audio/flac":
+		ext = ".flac"
+	}
+	dest := destBase + ext
+	if err := os.WriteFile(dest, audio, 0o600); err != nil {
+		return "", err
+	}
+	return dest, nil
+}

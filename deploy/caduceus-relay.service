@@ -1,0 +1,30 @@
+[Unit]
+Description=Caduceus relay (private link between phones and Hermes on home PCs)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/caduceus relay run --listen :47900 --state /var/lib/caduceus
+Restart=always
+RestartSec=3
+
+# The relay needs one TCP port and one small state folder. Nothing else.
+DynamicUser=yes
+StateDirectory=caduceus
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

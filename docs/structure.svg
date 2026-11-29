@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="820" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" viewBox="0 0 420 820" role="img" aria-label="On the PC the language model is loaded by Strata, Hermes calls Strata, and Caduceus Desktop forwards requests to Hermes. Caduceus Desktop and the phone both dial out to a relay on your server. An end-to-end encrypted session runs from the phone's link core to Caduceus Desktop, through the relay.">
+<rect width="420" height="820" fill="#ffffff"/>
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0 0 L10 5 L0 10 z" fill="#17201f"/>
+  </marker>
+</defs>
+
+<!-- your PC -->
+<rect x="8" y="8" width="404" height="386" rx="14" fill="#17201f" fill-opacity="0.04" stroke="#17201f" stroke-opacity="0.25"/>
+<text x="24" y="31" font-size="11" font-weight="600" letter-spacing="1.2" fill="#17201f" fill-opacity="0.65">YOUR PC</text>
+
+<rect x="40" y="44" width="300" height="58" rx="10" fill="none" stroke="#17201f" stroke-width="1.4"/>
+<text x="190" y="69" text-anchor="middle" font-size="14" font-weight="600" fill="#17201f">Language model</text>
+<text x="190" y="88" text-anchor="middle" font-size="11.5" fill="#17201f" fill-opacity="0.7">weights on disk</text>
+
+<line x1="190" y1="102" x2="190" y2="134" stroke="#17201f" stroke-width="1.4"/>
+<text x="200" y="122" font-size="11.5" fill="#17201f" fill-opacity="0.8">loads</text>
+
+<rect x="40" y="134" width="300" height="58" rx="10" fill="none" stroke="#17201f" stroke-width="1.4"/>
+<text x="190" y="159" text-anchor="middle" font-size="14" font-weight="600" fill="#17201f">Strata</text>
+<text x="190" y="178" text-anchor="middle" font-size="11.5" fill="#17201f" fill-opacity="0.7">inference server</text>
+
+<line x1="190" y1="192" x2="190" y2="224" stroke="#17201f" stroke-width="1.4"/>
+<text x="200" y="212" font-size="11.5" fill="#17201f" fill-opacity="0.8">OpenAI-style API, this PC only</text>
+
+<rect x="40" y="224" width="300" height="58" rx="10" fill="none" stroke="#17201f" stroke-width="1.4"/>
+<text x="190" y="249" text-anchor="middle" font-size="14" font-weight="600" fill="#17201f">Hermes Agent</text>
+<text x="190" y="268" text-anchor="middle" font-size="11.5" fill="#17201f" fill-opacity="0.7">chats, tools, memory, speech</text>
+
+<line x1="190" y1="282" x2="190" y2="314" stroke="#17201f" stroke-width="1.4"/>
+<text x="200" y="302" font-size="11.5" fill="#17201f" fill-opacity="0.8">gateway API, ticket per request</text>
+
+<rect x="40" y="314" width="300" height="58" rx="10" fill="none" stroke="#17201f" stroke-width="1.4"/>
+<text x="190" y="339" text-anchor="middle" font-size="14" font-weight="600" fill="#17201f">Caduceus Desktop</text>
+<text x="190" y="358" text-anchor="middle" font-size="11.5" fill="#17201f" fill-opacity="0.7">PC agent: admits paired phones</text>
+
+<!-- PC dials out -->
+<line x1="190" y1="372" x2="190" y2="478" stroke="#17201f" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="200" y="424" font-size="11.5" fill="#17201f" fill-opacity="0.8">dials out, Noise XK</text>
+
+<!-- your server -->
+<rect x="8" y="446" width="404" height="110" rx="14" fill="#17201f" fill-opacity="0.04" stroke="#17201f" stroke-opacity="0.25"/>
+<text x="24" y="469" font-size="11" font-weight="600" letter-spacing="1.2" fill="#17201f" fill-opacity="0.65">YOUR SERVER</text>
+<rect x="40" y="480" width="300" height="58" rx="10" fill="none" stroke="#17201f" stroke-width="1.4"/>
+<text x="190" y="505" text-anchor="middle" font-size="14" font-weight="600" fill="#17201f">Caduceus relay</text>
+<text x="190" y="524" text-anchor="middle" font-size="11.5" fill="#17201f" fill-opacity="0.7">passes sealed bytes it cannot read</text>
+
+<!-- phone dials out -->
+<line x1="190" y1="640" x2="190" y2="540" stroke="#17201f" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="200" y="586" font-size="11.5" fill="#17201f" fill-opacity="0.8">dials out, Noise XK</text>
+
+<!-- your phone -->
+<rect x="8" y="608" width="404" height="204" rx="14" fill="#17201f" fill-opacity="0.04" stroke="#17201f" stroke-opacity="0.25"/>
+<text x="24" y="631" font-size="11" font-weight="600" letter-spacing="1.2" fill="#17201f" fill-opacity="0.65">YOUR PHONE</text>
+
+<rect x="40" y="640" width="300" height="58" rx="10" fill="none" stroke="#17201f" stroke-width="1.4"/>
+<text x="190" y="665" text-anchor="middle" font-size="14" font-weight="600" fill="#17201f">Link core</text>
+<text x="190" y="684" text-anchor="middle" font-size="11.5" fill="#17201f" fill-opacity="0.7">Go, native library</text>
+
+<line x1="190" y1="698" x2="190" y2="730" stroke="#17201f" stroke-width="1.4"/>
+<text x="200" y="718" font-size="11.5" fill="#17201f" fill-opacity="0.8">requests, events, sound</text>
+
+<rect x="40" y="730" width="300" height="58" rx="10" fill="none" stroke="#17201f" stroke-width="1.4"/>
+<text x="190" y="755" text-anchor="middle" font-size="14" font-weight="600" fill="#17201f">App screens</text>
+<text x="190" y="774" text-anchor="middle" font-size="11.5" fill="#17201f" fill-opacity="0.7">chat, pictures, voice, notifications</text>
+
+<!-- end-to-end session -->
+<g>
+  <path d="M340 669 H366 Q378 669 378 657 V355 Q378 343 366 343 H340" fill="none" stroke="#0c8177" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="340" cy="669" r="4.5" fill="#0c8177"/>
+  <circle cx="340" cy="343" r="4.5" fill="#0c8177"/>
+  <text transform="translate(398 506) rotate(-90)" text-anchor="middle" font-size="11.5" font-weight="600" fill="#0c8177">end-to-end session, Noise IK</text>
+</g>
+</svg>

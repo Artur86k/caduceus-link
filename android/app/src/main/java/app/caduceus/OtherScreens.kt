@@ -1,0 +1,615 @@
+package app.caduceus
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun SessionsScreen(model: AppModel, onBack: () -> Unit, onOpen: (SessionRow) -> Unit) {
+    var removing by remember { mutableStateOf<SessionRow?>(null) }
+    // No back handler here: the list of chats is the bottom of the app, and going back from it
+    // leaves the app. The arrow at the top still returns to the chat that is open.
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(tr("Earlier chats")) },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Back")) } },
+                actions = { IconButton(onClick = { model.loadSessions() }) { Icon(Icons.Filled.Refresh, tr("Reload")) } },
+            )
+        },
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            when {
+                model.sessionsLoading && model.sessions.isEmpty() -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                model.sessionsError != null -> Text(
+                    tr("The list could not be loaded: %s", model.sessionsError),
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.align(Alignment.Center).padding(32.dp),
+                )
+                model.sessions.isEmpty() -> Text(
+                    tr("No chats on the PC yet."),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+                else -> LazyColumn(Modifier.fillMaxSize()) {
+                    items(model.sessions, key = { it.id }) { row ->
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .combinedClickable(onClick = { onOpen(row) }, onLongClick = { removing = row })
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                        ) {
+                            Text(
+                                row.title.ifEmpty { row.preview.ifEmpty { tr("Untitled chat") } },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            if (row.title.isNotEmpty() && row.preview.isNotEmpty()) {
+                                Text(
+                                    row.preview,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            val ago = if (row.lastActive > 0) ago((row.lastActive * 1000).toLong()) else ""
+                            Text(
+                                listOf(
+                                    ago, tr("%d messages", row.messages),
+                                    when (row.kind) {
+                                        ChatKind.Raw -> tr("Model only")
+                                        ChatKind.Clean -> tr("Clean Hermes chat")
+                                        else -> ""
+                                    },
+                                    if (row.running) tr("working now") else "",
+                                ).filter { it.isNotEmpty() }.joinToString("  ·  "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        HorizontalDivider()
+                    }
+                    item {
+                        Text(
+                            tr("Press and hold a chat to remove it."),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+        }
+    }
+    removing?.let { row ->
+        val onPhone = row.kind == ChatKind.Raw
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text(tr("Remove this chat?")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        row.title.ifEmpty { row.preview.ifEmpty { tr("Untitled chat") } },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(tr(if (onPhone) "This chat is kept on this phone only. Deleting it cannot be undone." else "Hide takes the chat out of this list. It stays on the PC, and Hermes there can bring it back. Delete erases it on the PC for good."))
+                }
+            },
+            confirmButton = {
+                Row {
+                    if (!onPhone) {
+                        TextButton(onClick = {
+                            removing = null
+                            model.removeChat(row, forGood = false)
+                        }) { Text(tr("Hide")) }
+                    }
+                    TextButton(onClick = {
+                        removing = null
+                        model.removeChat(row, forGood = true)
+                    }) { Text(tr("Delete"), color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text(tr("Cancel")) } },
+        )
+    }
+}
+
+@Composable
+private fun Fact(label: String, value: String, mono: Boolean = false) {
+    Column {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        SelectionContainer {
+            Text(value.ifEmpty { "-" }, style = MaterialTheme.typography.bodyLarge, fontFamily = if (mono) FontFamily.Monospace else null)
+        }
+    }
+}
+
+/** Voices of Microsoft's Edge speech service that are offered by name. Any other can be typed in. */
+/** The languages to choose from, all in view at once: each is named in its own language. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun LanguageChoice() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Text(tr("Language"), style = MaterialTheme.typography.bodyLarge)
+    androidx.compose.foundation.layout.FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for ((code, name) in listOf("" to tr("Like the phone")) + Lang.available) {
+            androidx.compose.material3.FilterChip(
+                selected = Lang.choice == code,
+                onClick = { Lang.choose(context, code) },
+                label = { Text(name) },
+            )
+        }
+    }
+}
+
+/** Which language is spoken in voice conversations. Hermes needs to know it to understand short phrases. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun ConversationLanguage(model: AppModel) {
+    Text(tr("Language of voice conversations"), style = MaterialTheme.typography.bodyLarge)
+    androidx.compose.foundation.layout.FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for ((code, name) in listOf("" to tr("Detect automatically")) + Lang.available) {
+            androidx.compose.material3.FilterChip(
+                selected = model.speechLanguage == code,
+                enabled = model.voiceProvider.isNotEmpty(),
+                onClick = { model.changeSpeechLanguage(code) },
+                label = { Text(name) },
+            )
+        }
+    }
+    Text(
+        tr("Tells Hermes which language you speak and gives it a voice that speaks that language. With automatic detection, short words are often taken for English. This is a setting of Hermes on the PC."),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** A voice offered by name. [who] and [speaks] are English words that are translated when shown. */
+private class VoiceOption(val id: String, val name: String, val who: String, val speaks: String) {
+    val label get() = "$name, ${tr(who)}, ${tr(speaks)}"
+}
+
+/**
+ * Whether a voice speaks the language chosen for voice conversations. A voice speaks its own
+ * language, and the "many languages" voices speak all of them. With no language chosen, every
+ * voice is allowed.
+ */
+private fun voiceSpeaks(voice: String, language: String) =
+    language.isEmpty() || voice.contains("Multilingual", ignoreCase = true) || voice.startsWith("$language-", ignoreCase = true)
+
+private val VOICES = listOf(
+    VoiceOption("en-US-AriaNeural", "Aria", "a woman", "American"),
+    VoiceOption("en-US-JennyNeural", "Jenny", "a woman", "American"),
+    VoiceOption("en-GB-SoniaNeural", "Sonia", "a woman", "British"),
+    VoiceOption("en-US-GuyNeural", "Guy", "a man", "American"),
+    VoiceOption("en-US-ChristopherNeural", "Christopher", "a man", "American"),
+    VoiceOption("en-GB-RyanNeural", "Ryan", "a man", "British"),
+    VoiceOption("en-US-AvaMultilingualNeural", "Ava", "a woman", "many languages"),
+    VoiceOption("en-US-EmmaMultilingualNeural", "Emma", "a woman", "many languages"),
+    VoiceOption("en-US-BrianMultilingualNeural", "Brian", "a man", "many languages"),
+    VoiceOption("de-DE-KatjaNeural", "Katja", "a woman", "German"),
+    VoiceOption("de-DE-ConradNeural", "Conrad", "a man", "German"),
+    VoiceOption("es-ES-ElviraNeural", "Elvira", "a woman", "Spanish"),
+    VoiceOption("es-ES-AlvaroNeural", "Alvaro", "a man", "Spanish"),
+    VoiceOption("fr-FR-DeniseNeural", "Denise", "a woman", "French"),
+    VoiceOption("fr-FR-HenriNeural", "Henri", "a man", "French"),
+    VoiceOption("uk-UA-PolinaNeural", "Polina", "a woman", "Ukrainian"),
+    VoiceOption("uk-UA-OstapNeural", "Ostap", "a man", "Ukrainian"),
+    VoiceOption("zh-CN-XiaoxiaoNeural", "Xiaoxiao", "a woman", "Chinese"),
+    VoiceOption("zh-CN-YunxiNeural", "Yunxi", "a man", "Chinese"),
+)
+
+@Composable
+private fun PcVoice(model: AppModel) {
+    androidx.compose.runtime.LaunchedEffect(Unit) { model.loadVoice() }
+    val voice = model.pcVoice
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Text(tr("Voice of the PC"), style = MaterialTheme.typography.bodyLarge)
+        Text(
+            when {
+                voice == null -> tr("Shown when the phone is connected to the PC.")
+                !voice.first || voice.second.isEmpty() -> tr("The PC has no voice of its own switched on, so this phone's own voice reads the answers. A voice is set up in Caduceus Desktop on the PC.")
+                else -> tr(
+                    "The PC reads these languages aloud itself: %s. Everything else is read by this phone's own voice.",
+                    voice.second.joinToString(", ") { code -> java.util.Locale.forLanguageTag(code).getDisplayLanguage(Lang.locale).ifEmpty { code } },
+                )
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun VoiceChoice(model: AppModel) {
+    androidx.compose.runtime.LaunchedEffect(Unit) { model.loadVoice() }
+    var open by remember { mutableStateOf(false) }
+    val edge = model.voiceProvider == "edge"
+    val shown = VOICES.firstOrNull { it.id == model.voiceName }?.label ?: model.voiceName
+    val language = model.speechLanguage
+    val languageName = Lang.available.firstOrNull { it.first == language }?.second ?: language
+    Column(Modifier.fillMaxWidth().clickable(enabled = edge) { open = true }.padding(vertical = 6.dp)) {
+        Text(tr("Hermes's voice"), style = MaterialTheme.typography.bodyLarge)
+        Text(
+            when {
+                model.voiceProvider.isEmpty() -> tr("Shown when the phone is connected to the PC.")
+                !edge -> tr("Hermes speaks through %s. That voice is chosen in Hermes on the PC.", model.voiceProvider)
+                else -> tr("%s. Tap to change. Hermes on the PC speaks with the same voice.", shown)
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (edge && model.voiceName.isNotEmpty() && !voiceSpeaks(model.voiceName, language)) {
+            Text(tr("This voice does not speak %s. Choose another one.", languageName), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+    }
+    if (open) {
+        var other by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { open = false },
+            confirmButton = { TextButton(onClick = { open = false }) { Text(tr("Close")) } },
+            title = { Text(tr("Hermes's voice")) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (language.isNotEmpty()) {
+                        Text(
+                            tr("Voices that do not speak %s are switched off. To use them, choose another language of voice conversations.", languageName),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    }
+                    for (voice in VOICES) {
+                        // A voice that cannot speak the chosen language is shown, but cannot be chosen.
+                        val speaks = voiceSpeaks(voice.id, language)
+                        Row(
+                            Modifier.fillMaxWidth().clickable(enabled = speaks) { model.changeVoice(voice.id) }.padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.material3.RadioButton(
+                                selected = model.voiceName == voice.id,
+                                enabled = speaks,
+                                onClick = { model.changeVoice(voice.id) },
+                            )
+                            Text(voice.label, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (speaks) 1f else 0.38f))
+                        }
+                    }
+                    androidx.compose.material3.OutlinedTextField(
+                        value = other,
+                        onValueChange = { other = it },
+                        singleLine = true,
+                        label = { Text(tr("Another voice name")) },
+                        placeholder = { Text("de-DE-ConradNeural") },
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                    TextButton(onClick = { model.changeVoice(other) }, enabled = other.isNotBlank() && voiceSpeaks(other.trim(), language)) { Text(tr("Use this name")) }
+                    Text(
+                        tr("Any voice of Microsoft's Edge speech service works, in any language. You hear a short sample after choosing."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun DiagnosticRecordings(model: AppModel) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(model.talkOn, model.diagRecord) { model.refreshDiag() }
+    if (model.diagCount == 0) return
+    Text(
+        tr("%s recordings on this phone, %s MB.", model.diagCount.toString(), model.diagMb.toString()),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(
+            enabled = !model.diagBusy,
+            onClick = {
+                model.packLatestDiag { file ->
+                    if (file != null) runCatching {
+                        val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", file)
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                            .setType("application/zip")
+                            .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        send.clipData = android.content.ClipData.newRawUri("", uri)
+                        context.startActivity(android.content.Intent.createChooser(send, null))
+                    }
+                }
+            },
+        ) { Text(tr("Share the latest")) }
+        TextButton(enabled = !model.diagBusy, onClick = { model.deleteDiag() }) { Text(tr("Delete all")) }
+    }
+}
+
+@Composable
+private fun Choice(title: String, note: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    val link by Link.state.collectAsState()
+    var confirm by remember { mutableStateOf(false) }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(tr("Settings")) },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Back")) } },
+            )
+        },
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Text(tr("This connection"), style = MaterialTheme.typography.titleMedium)
+            Fact(tr("PC"), model.pairing.pc)
+            Fact(tr("Relay"), model.pairing.relay, mono = true)
+            Fact(tr("This phone is listed on the PC as"), "${model.pairing.name}  (${model.pairing.deviceId})")
+            Fact(tr("State"), if (link.detail.isEmpty()) link.state else "${link.state}: ${link.detail}")
+            HorizontalDivider()
+
+            Text(tr("Appearance"), style = MaterialTheme.typography.titleMedium)
+            val themeContext = androidx.compose.ui.platform.LocalContext.current
+            LanguageChoice()
+            Text(tr("Theme"), style = MaterialTheme.typography.bodyLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((id, label) in listOf("system" to tr("Like the phone"), "light" to tr("Light"), "dark" to tr("Dark"))) {
+                    androidx.compose.material3.FilterChip(
+                        selected = ThemeState.mode == id,
+                        onClick = { ThemeState.chooseMode(themeContext, id) },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for ((id, label, colour) in ThemeState.COLORS) {
+                    if (id == "device" && !ThemeState.deviceColorsAvailable) continue
+                    val chosen = ThemeState.color == id
+                    val fill = if (id == "device") {
+                        androidx.compose.ui.graphics.Brush.sweepGradient(
+                            listOf(Color(0xFF4F8EF7), Color(0xFF9B6CF2), Color(0xFFE5677F), Color(0xFFE9A23B), Color(0xFF4CB782), Color(0xFF4F8EF7)),
+                        )
+                    } else {
+                        androidx.compose.ui.graphics.SolidColor(colour)
+                    }
+                    Box(
+                        Modifier.size(if (chosen) 40.dp else 34.dp)
+                            .border(if (chosen) 3.dp else 0.dp, if (chosen) MaterialTheme.colorScheme.onSurface else Color.Transparent, CircleShape)
+                            .padding(if (chosen) 5.dp else 0.dp)
+                            .clip(CircleShape).background(fill)
+                            .clickable(onClickLabel = tr(label)) { ThemeState.chooseColor(themeContext, id) },
+                    )
+                }
+            }
+            Text(
+                tr("Colour: %s", tr(ThemeState.COLORS.firstOrNull { it.first == ThemeState.color }?.second ?: "")),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            HorizontalDivider()
+
+            Text(tr("Chat"), style = MaterialTheme.typography.titleMedium)
+            Choice(
+                tr("Read replies aloud"),
+                tr("Every finished reply is spoken. Replies to voice messages are always spoken."),
+                model.speakReplies,
+            ) { if (it != model.speakReplies) model.toggleSpeakReplies() }
+            PcVoice(model)
+            Choice(
+                tr("Allow a voice from the internet"),
+                tr("Off: every voice you hear is made on your PC or on this phone, and no text is sent anywhere to be read aloud. On: what the PC has no voice for is sent to the speech service set up in Hermes."),
+                model.onlineVoice,
+            ) { model.changeOnlineVoice(it) }
+            if (model.onlineVoice) VoiceChoice(model)
+            Choice(
+                tr("Speak with the phone's own voice"),
+                tr("The phone reads everything itself, and no voice of the PC is used. When off, the phone's voice only reads what no other voice reads."),
+                model.speakOnPhone,
+            ) { model.changeSpeakOnPhone(it) }
+            ConversationLanguage(model)
+            Choice(
+                tr("Hands-free conversation"),
+                tr("Tap the microphone once and just talk. The app hears when you pause, sends your words and speaks the answer while Hermes is still writing it. When off, the microphone records one message at a time."),
+                model.handsFree,
+            ) { model.changeHandsFree(it) }
+            if (model.handsFree) {
+                Choice(
+                    tr("Interrupt by speaking"),
+                    tr("Hermes stops talking when you start. The phone's own echo removal keeps the app from hearing itself. When off, the microphone waits until Hermes has finished, and you interrupt by tapping the conversation panel. A change applies to the next conversation."),
+                    model.voiceInterrupt,
+                ) { model.changeVoiceInterrupt(it) }
+                Choice(
+                    tr("Use Bluetooth hands-free in conversations"),
+                    tr("In a car or with a headset, a conversation runs over the Bluetooth call connection, like a phone call. The car's own microphone and echo removal are used, so Hermes does not hear itself and you can interrupt it by voice. The sound is of telephone quality. When off, the music connection is used."),
+                    model.btHandsFree,
+                ) { model.changeBtHandsFree(it) }
+                Choice(
+                    tr("Prepare a new chat in advance"),
+                    tr("When a conversation starts in a new chat, Hermes reads its instructions while you are still speaking, so that the first answer can come sooner. Turn this off if first answers are no faster with it."),
+                    model.prepareChats,
+                ) { model.changePrepareChats(it) }
+                Choice(
+                    tr("Play audio clips by themselves"),
+                    tr("When Hermes sends an audio clip during a hands-free conversation, it is played after the answer. Say \"play it\" to hear the last clip again."),
+                    model.autoPlayClips,
+                ) { model.changeAutoPlayClips(it) }
+                Choice(
+                    tr("Record conversations for diagnosis"),
+                    tr("Records the microphone and everything the app plays during hands-free conversations, with a time log, to find out why the app hears itself, for example in a car. The recordings stay on this phone until you share one. About 4 MB a minute; a recording stops after 20 minutes."),
+                    model.diagRecord,
+                ) { model.changeDiagRecord(it) }
+                DiagnosticRecordings(model)
+                Text(tr("How long a pause means it is Hermes's turn"), style = MaterialTheme.typography.bodyLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((ms, label) in listOf(800 to tr("Short"), 1100 to tr("Normal"), 1600 to tr("Long"))) {
+                        androidx.compose.material3.FilterChip(
+                            selected = model.turnGap == ms,
+                            onClick = { model.changeTurnGap(ms) },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                Text(
+                    tr("Short answers faster but may cut in while you are thinking. Long waits for you, and feels slower."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Choice(
+                tr("Notify me when Hermes is done"),
+                tr("While Hermes works on something you sent, the app stays connected in the background and shows a small icon. You are told when the answer is ready or when Hermes needs your approval or has a question. When nothing is running, no connection is kept."),
+                model.notify,
+            ) { model.changeNotify(it) }
+            if (model.notify) {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(
+                                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    android.net.Uri.parse("package:" + context.packageName),
+                                ),
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(tr("Allow long tasks while the phone sleeps")) }
+                Text(
+                    tr("Android pauses the network of sleeping apps after a while. For tasks that run longer than about half an hour, allow Caduceus to run without battery restrictions. Without it you are told as soon as the phone wakes."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Choice(
+                tr("Show times"),
+                tr("Shows when each message was sent, how long each step ran, and how long Hermes took to answer."),
+                model.showTimes,
+            ) { model.changeShowTimes(it) }
+            Choice(
+                tr("Let Hermes act without asking"),
+                tr("Applies to new chats. When off, Hermes asks here before it runs commands that need approval."),
+                model.autoApprove,
+            ) { model.changeAutoApprove(it) }
+            Choice(
+                tr("Allow cloud models"),
+                tr("Off: only models on your PC or in your home network are offered, and the app asks before a chat uses any other. On: a chat may also run on a model of an internet service set up in Hermes, and what you write in that chat is sent to that service. To pick the model, tap the title of a new chat."),
+                model.cloudModels,
+            ) { model.changeCloudModels(it) }
+            HorizontalDivider()
+
+            Text(tr("Privacy"), style = MaterialTheme.typography.titleMedium)
+            Text(
+                tr("Messages, pictures and voice are encrypted on this phone and decrypted only on your PC. The relay passes on sealed data and cannot read it. The app contacts no other server, has no account, no analytics and no ads. Its source code is public."),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                tr("A paired phone can do in Hermes what you can do at the PC. If this phone is lost, remove it in Caduceus Desktop on the PC."),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            HorizontalDivider()
+
+            OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) { Text(tr("Unpair this phone")) }
+            Text(
+                "Caduceus ${BuildInfo.VERSION}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text(tr("Unpair this phone?")) },
+            text = { Text(tr("The key on this phone is deleted. To connect again you need a new code from the PC.")) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = false
+                    model.unpair()
+                    onBack()
+                }) { Text(tr("Unpair")) }
+            },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text(tr("Cancel")) } },
+        )
+    }
+}
+
+object BuildInfo {
+    const val VERSION = "0.1.0-dev"
+}

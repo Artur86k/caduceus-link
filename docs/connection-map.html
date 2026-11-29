@@ -1,0 +1,348 @@
+<title>Caduceus Connection Map</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+  /* Layout: one wide diagram read left to right (phone, VPS, home PC), then a table that repeats the three chat routes in words. */
+  :root {
+    --bg: #f2f5f7;
+    --surface: #ffffff;
+    --ink: #17202a;
+    --muted: #5a6875;
+    --line: #c6d0d9;
+    --tunnel: #1c8558;
+    --k1: #a86c06;
+    --k2: #1670a3;
+    --k3: #7647bd;
+    --k4: #b3365f;
+    --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+    --font-body: "Inter", "Segoe UI", system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #11161b; --surface: #1a2129; --ink: #e7ecf1; --muted: #9ba8b5; --line: #35414d;
+      --tunnel: #4dc48b; --k1: #e3aa3d; --k2: #5cb5e8; --k3: #b596f2; --k4: #f08aa9;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #11161b; --surface: #1a2129; --ink: #e7ecf1; --muted: #9ba8b5; --line: #35414d;
+    --tunnel: #4dc48b; --k1: #e3aa3d; --k2: #5cb5e8; --k3: #b596f2; --k4: #f08aa9;
+    color-scheme: dark;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-body);
+    font-size: 15px;
+    line-height: 1.55;
+  }
+  .page {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding-block: 28px 48px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+  }
+  header { display: flex; flex-direction: column; gap: 6px; }
+  h1 {
+    font-family: var(--font-display);
+    font-size: 1.7rem;
+    font-weight: 600;
+    line-height: 1.2;
+    margin: 0;
+    text-wrap: balance;
+  }
+  h2 {
+    font-family: var(--font-display);
+    font-size: 1.1rem;
+    font-weight: 600;
+    margin: 0 0 10px;
+  }
+  .lead { margin: 0; color: var(--muted); max-width: 65ch; }
+
+  figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+  .scroll {
+    overflow-x: auto;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  .scroll svg { display: block; width: 100%; min-width: 1000px; height: auto; }
+  figcaption { color: var(--muted); font-size: 0.9rem; max-width: 75ch; }
+
+  /* the drawing */
+  .box { fill: var(--surface); stroke: var(--ink); stroke-width: 1.4; }
+  .zone { fill: none; stroke: var(--line); stroke-width: 1.4; stroke-dasharray: 5 5; }
+  .inner { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+  .keep { fill: var(--bg); stroke: var(--k3); stroke-width: 1.2; stroke-dasharray: 2 4; stroke-linecap: round; }
+  .t { fill: var(--ink); font-size: 14px; font-weight: 600; }
+  .s { fill: var(--muted); font-size: 11.5px; }
+  .zl { fill: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.09em; }
+  .band { stroke: var(--tunnel); stroke-width: 22; opacity: 0.2; }
+  .leg { stroke: var(--tunnel); stroke-width: 2; fill: none; }
+  .tt { fill: var(--tunnel); font-size: 12px; font-weight: 600; }
+  .r1 { stroke: var(--k1); stroke-width: 2.4; fill: none; }
+  .r2 { stroke: var(--k2); stroke-width: 2.4; fill: none; stroke-dasharray: 7 5; }
+  .r3 { stroke: var(--k3); stroke-width: 2.4; fill: none; stroke-dasharray: 1 6; stroke-linecap: round; }
+  .l1 { fill: var(--k1); font-size: 12px; font-weight: 600; }
+  .l2 { fill: var(--k2); font-size: 12px; font-weight: 600; }
+  .l3 { fill: var(--k3); font-size: 12px; font-weight: 600; }
+  .l4 { fill: var(--k4); font-size: 12px; font-weight: 600; }
+  .b { fill: var(--ink); font-size: 12px; font-weight: 600; }
+  .r4 { stroke: var(--k4); stroke-width: 2.4; fill: none; }
+  .pn { stroke: var(--ink); stroke-width: 1.5; fill: none; }
+  .pd { stroke: var(--ink); stroke-width: 1.5; fill: none; stroke-dasharray: 5 4; }
+  .net { fill: var(--surface); stroke: var(--ink); stroke-width: 1.2; stroke-dasharray: 5 4; }
+  .h0 { fill: var(--tunnel); }
+  .h1 { fill: var(--k1); }
+  .h2 { fill: var(--k2); }
+  .h3 { fill: var(--k3); }
+  .h4 { fill: var(--k4); }
+  .h5 { fill: var(--ink); }
+
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 0.93rem; }
+  th, td { text-align: left; vertical-align: top; padding: 9px 12px 9px 0; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; font-size: 0.82rem; }
+  td:first-child { font-weight: 600; white-space: nowrap; }
+  .wide td:first-child { white-space: normal; min-width: 190px; }
+  .wide td:nth-child(2) { min-width: 150px; }
+  code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.88em; overflow-wrap: anywhere; }
+  section { min-width: 0; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; }
+  .d1 { background: var(--k1); } .d2 { background: var(--k2); } .d3 { background: var(--k3); }
+
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px 32px; }
+  .facts > div { min-width: 0; }
+  .facts p { margin: 0; color: var(--muted); }
+  .facts strong { color: var(--ink); font-weight: 600; }
+</style>
+
+<div class="page">
+  <header>
+    <h1>Caduceus Connection Map</h1>
+    <p class="lead">How the phone reaches Hermes and the model on the home PC, which way each chat kind and the voice take once there, and the name of the interface on every connection.</p>
+  </header>
+
+  <figure>
+    <div class="scroll">
+      <svg viewBox="0 0 1240 700" role="img" aria-label="The app on the phone has screens and a link core joined by JNI. The phone and the home PC each connect out to a relay on the VPS over TCP with Noise XK, and one Noise IK tunnel runs end to end between them, carrying HTTP and WebSocket. On the PC, Caduceus Desktop reaches Hermes through the Hermes gateway API, the model server through an OpenAI-style HTTP API, and the local Piper voice through a pipe. Hermes reaches the model server through the same OpenAI-style API. An online speech service is reached only when the user allowed it.">
+        <defs>
+          <marker id="a0" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="10" refY="5" orient="auto"><path class="h0" d="M0,0 L10,5 L0,10 z"></path></marker>
+          <marker id="a1" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="10" refY="5" orient="auto"><path class="h1" d="M0,0 L10,5 L0,10 z"></path></marker>
+          <marker id="a2" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="10" refY="5" orient="auto"><path class="h2" d="M0,0 L10,5 L0,10 z"></path></marker>
+          <marker id="a3" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="10" refY="5" orient="auto"><path class="h3" d="M0,0 L10,5 L0,10 z"></path></marker>
+          <marker id="a4" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="10" refY="5" orient="auto"><path class="h4" d="M0,0 L10,5 L0,10 z"></path></marker>
+          <marker id="a5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="10" refY="5" orient="auto"><path class="h5" d="M0,0 L10,5 L0,10 z"></path></marker>
+        </defs>
+
+        <!-- zones -->
+        <text class="zl" x="20" y="142">PHONE</text>
+        <text class="zl" x="300" y="282">YOUR VPS</text>
+        <text class="zl" x="535" y="100">HOME PC</text>
+        <rect class="zone" x="535" y="108" width="697" height="582" rx="12"></rect>
+        <text class="zl" x="1042" y="52">INTERNET</text>
+
+        <!-- phone -->
+        <rect class="box" x="20" y="154" width="190" height="412" rx="18"></rect>
+        <text class="t" x="115" y="182" text-anchor="middle">Caduceus app</text>
+        <rect class="inner" x="34" y="198" width="162" height="58" rx="8"></rect>
+        <text class="b" x="115" y="222" text-anchor="middle">Screens</text>
+        <text class="s" x="115" y="240" text-anchor="middle">Kotlin, Compose</text>
+        <line class="pn" x1="56" y1="256" x2="56" y2="304"></line>
+        <text class="b" x="68" y="277">JNI</text>
+        <text class="s" x="68" y="293">JSON requests, events</text>
+        <rect class="inner" x="34" y="304" width="162" height="92" rx="8"></rect>
+        <text class="b" x="115" y="326" text-anchor="middle">Link core</text>
+        <text class="s" x="115" y="343" text-anchor="middle">Go, native library</text>
+        <text class="s" x="115" y="384" text-anchor="middle">HTTP, WebSocket client</text>
+        <rect class="inner" x="34" y="410" width="162" height="60" rx="8"></rect>
+        <text class="l4" x="115" y="434" text-anchor="middle">Phone's own voice</text>
+        <text class="s" x="115" y="452" text-anchor="middle">Android speech, offline</text>
+        <rect class="keep" x="34" y="484" width="162" height="60" rx="8"></rect>
+        <text class="l3" x="115" y="509" text-anchor="middle">model-only chats</text>
+        <text class="s" x="115" y="527" text-anchor="middle">are kept here</text>
+
+        <!-- relay -->
+        <rect class="box" x="300" y="292" width="140" height="130" rx="10"></rect>
+        <text class="t" x="370" y="320" text-anchor="middle">Caduceus relay</text>
+        <text class="s" x="370" y="338" text-anchor="middle">TCP port 47900</text>
+        <text class="s" x="370" y="408" text-anchor="middle">passes sealed data on</text>
+
+        <!-- the tunnel -->
+        <line class="band" x1="210" y1="357" x2="550" y2="357"></line>
+        <line class="leg" x1="214" y1="357" x2="298" y2="357" marker-end="url(#a0)"></line>
+        <line class="leg" x1="546" y1="357" x2="442" y2="357" marker-end="url(#a0)"></line>
+        <text class="b" x="255" y="326" text-anchor="middle">TCP</text>
+        <text class="b" x="255" y="341" text-anchor="middle">Noise XK</text>
+        <text class="s" x="255" y="383" text-anchor="middle">connects out</text>
+        <text class="b" x="495" y="326" text-anchor="middle">TCP</text>
+        <text class="b" x="495" y="341" text-anchor="middle">Noise XK</text>
+        <text class="s" x="495" y="383" text-anchor="middle">connects out</text>
+        <text class="tt" x="370" y="448" text-anchor="middle">end to end: Noise IK</text>
+        <text class="s" x="370" y="466" text-anchor="middle">yamux streams inside carry</text>
+        <text class="b" x="370" y="482" text-anchor="middle">HTTP and WebSocket</text>
+        <text class="s" x="370" y="500" text-anchor="middle">the relay cannot read it</text>
+
+        <!-- online speech service -->
+        <rect class="net" x="850" y="20" width="180" height="56" rx="10"></rect>
+        <text class="b" x="940" y="43" text-anchor="middle">Online speech service</text>
+        <text class="s" x="940" y="61" text-anchor="middle">Microsoft Edge voices</text>
+        <line class="pd" x1="940" y1="128" x2="940" y2="78" marker-end="url(#a5)"></line>
+        <text class="s" x="952" y="96"><tspan class="b">Secure WebSocket</tspan>, off until allowed in the app</text>
+
+        <!-- Caduceus Desktop -->
+        <rect class="box" x="550" y="130" width="140" height="548" rx="10"></rect>
+        <text class="t" x="620" y="158" text-anchor="middle">Caduceus</text>
+        <text class="t" x="620" y="176" text-anchor="middle">Desktop</text>
+        <text class="s" x="620" y="194" text-anchor="middle">the PC agent</text>
+        <text class="l1" x="682" y="218" text-anchor="end">Hermes chat</text>
+        <text class="l2" x="682" y="298" text-anchor="end">Clean Hermes chat</text>
+        <text class="l4" x="682" y="378" text-anchor="end">Speech to text</text>
+        <text class="s" x="620" y="436" text-anchor="middle">its own window:</text>
+        <text class="s" x="620" y="452" text-anchor="middle">a local web page</text>
+        <text class="b" x="682" y="512" text-anchor="end">Starts Hermes</text>
+        <text class="l3" x="682" y="564" text-anchor="end">Model only</text>
+        <text class="l4" x="682" y="634" text-anchor="end">Answers aloud</text>
+
+        <!-- Hermes -->
+        <rect class="box" x="850" y="130" width="180" height="402" rx="10"></rect>
+        <text class="t" x="940" y="154" text-anchor="middle">Hermes</text>
+        <rect class="inner" x="862" y="168" width="156" height="70" rx="8"></rect>
+        <text class="l1" x="940" y="190" text-anchor="middle">your profile</text>
+        <text class="s" x="940" y="208" text-anchor="middle">tools, memory,</text>
+        <text class="s" x="940" y="224" text-anchor="middle">notes, skills</text>
+        <rect class="inner" x="862" y="248" width="156" height="70" rx="8"></rect>
+        <text class="l2" x="940" y="270" text-anchor="middle">clean profile</text>
+        <text class="s" x="940" y="288" text-anchor="middle">tools only,</text>
+        <text class="s" x="940" y="304" text-anchor="middle">no notes about you</text>
+        <rect class="inner" x="862" y="328" width="156" height="70" rx="8"></rect>
+        <text class="l4" x="940" y="350" text-anchor="middle">speech to text</text>
+        <text class="s" x="940" y="368" text-anchor="middle">Whisper model,</text>
+        <text class="s" x="940" y="384" text-anchor="middle">runs on this PC</text>
+        <rect class="inner" x="862" y="408" width="156" height="70" rx="8"></rect>
+        <text class="b" x="940" y="430" text-anchor="middle">tools</text>
+        <text class="s" x="940" y="448" text-anchor="middle">built in, or added by <tspan class="b">MCP</tspan></text>
+        <text class="s" x="940" y="464" text-anchor="middle">(no MCP server set up)</text>
+        <text class="s" x="940" y="502" text-anchor="middle">background service,</text>
+        <text class="s" x="940" y="518" text-anchor="middle">loopback port</text>
+
+        <!-- local voice -->
+        <rect class="box" x="850" y="592" width="180" height="76" rx="10"></rect>
+        <text class="l4" x="940" y="616" text-anchor="middle">Local voice</text>
+        <text class="s" x="940" y="634" text-anchor="middle">Piper, runs on this PC</text>
+        <text class="s" x="940" y="652" text-anchor="middle">Russian, English</text>
+
+        <!-- model server -->
+        <rect class="box" x="1140" y="130" width="80" height="548" rx="10"></rect>
+        <text class="t" x="1180" y="158" text-anchor="middle">Model</text>
+        <text class="t" x="1180" y="176" text-anchor="middle">server</text>
+        <text class="s" x="1180" y="196" text-anchor="middle">Strata</text>
+        <text class="s" x="1180" y="644" text-anchor="middle">127.0.0.1</text>
+        <text class="s" x="1180" y="660" text-anchor="middle">port 47831</text>
+
+        <!-- Desktop to Hermes: the gateway API -->
+        <text class="b" x="770" y="146" text-anchor="middle">Hermes gateway API</text>
+        <text class="s" x="770" y="162" text-anchor="middle">JSON-RPC on WebSocket</text>
+        <text class="s" x="770" y="177" text-anchor="middle">/api/ws, one-time tickets</text>
+        <line class="r1" x1="692" y1="203" x2="860" y2="203" marker-end="url(#a1)"></line>
+        <line class="r2" x1="692" y1="283" x2="860" y2="283" marker-end="url(#a2)"></line>
+        <text class="b" x="770" y="336" text-anchor="middle">HTTP POST</text>
+        <text class="s" x="770" y="352" text-anchor="middle">/api/audio/transcribe</text>
+        <line class="r4" x1="692" y1="363" x2="860" y2="363" marker-end="url(#a4)"></line>
+        <text class="b" x="770" y="484" text-anchor="middle">Command line</text>
+        <text class="s" x="770" y="499" text-anchor="middle">hermes gateway</text>
+        <line class="pn" x1="692" y1="508" x2="848" y2="508" marker-end="url(#a5)"></line>
+        <text class="s" x="770" y="524" text-anchor="middle">start it, get tickets</text>
+
+        <!-- Hermes to the model -->
+        <line class="r1" x1="1032" y1="203" x2="1138" y2="203" marker-end="url(#a1)"></line>
+        <line class="r2" x1="1032" y1="283" x2="1138" y2="283" marker-end="url(#a2)"></line>
+        <text class="b" x="1085" y="234" text-anchor="middle">OpenAI-style</text>
+        <text class="b" x="1085" y="249" text-anchor="middle">HTTP API</text>
+        <text class="s" x="1085" y="265" text-anchor="middle">/v1, loopback</text>
+
+        <!-- model only -->
+        <text class="s" x="915" y="551" text-anchor="middle"><tspan class="b">OpenAI-style HTTP API</tspan>, /v1/chat/completions, streamed</text>
+        <line class="r3" x1="692" y1="560" x2="1138" y2="560" marker-end="url(#a3)"></line>
+        <text class="s" x="915" y="577" text-anchor="middle">straight to the model, past Hermes: no tools, no memory</text>
+
+        <!-- local voice -->
+        <text class="b" x="770" y="606" text-anchor="middle">Pipe</text>
+        <text class="s" x="770" y="621" text-anchor="middle">JSON lines in, sound out</text>
+        <line class="r4" x1="692" y1="630" x2="848" y2="630" marker-end="url(#a4)"></line>
+      </svg>
+    </div>
+    <figcaption>The phone and the PC both connect outward to the relay on your VPS, and one sealed tunnel runs between them through it. On the PC, Caduceus Desktop sends each chat kind and the voice their own way. Bold words name the interface on each connection. The dashed line to the internet is used only after you allow it in the app.</figcaption>
+  </figure>
+
+  <section>
+    <h2>The three chat kinds</h2>
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr><th>Chat kind</th><th>Way through the PC</th><th>Tools</th><th>Hermes's notes about you</th><th>Where the chat is kept</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><span class="dot d1"></span>Hermes chat</td><td>Desktop, Hermes with your profile, then the model</td><td>Yes</td><td>Yes, with memory and learned skills</td><td>On the PC, in Hermes</td></tr>
+          <tr><td><span class="dot d2"></span>Clean Hermes chat</td><td>Desktop, Hermes with the clean profile, then the model</td><td>Yes</td><td>No, and no learned skills</td><td>On the PC, in Hermes's clean profile</td></tr>
+          <tr><td><span class="dot d3"></span>Model only</td><td>Desktop, then the model directly</td><td>No</td><td>No</td><td>On the phone only</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>The interfaces by name</h2>
+    <div class="tablewrap">
+      <table class="wide">
+        <thead>
+          <tr><th>Between</th><th>Interface</th><th>What goes over it</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>App screens and link core, on the phone</td><td>JNI</td><td>Requests and events as JSON, sound as raw samples</td></tr>
+          <tr><td>Phone and relay, PC and relay</td><td>TCP with Noise XK</td><td>Port 47900. Both sides connect outward and prove who they are to the relay</td></tr>
+          <tr><td>Phone and PC, through the relay</td><td>Noise IK with yamux streams</td><td>Everything else, sealed end to end. Several requests run side by side</td></tr>
+          <tr><td>Inside the tunnel</td><td>HTTP and WebSocket</td><td>The app talks as if Hermes were on the phone itself</td></tr>
+          <tr><td>Caduceus Desktop and Hermes</td><td>Hermes gateway API</td><td>Chats as JSON-RPC on the WebSocket <code>/api/ws</code>. Speech to text at <code>/api/audio/transcribe</code>, settings at <code>/api/config</code>, files. A one-time ticket goes with every request</td></tr>
+          <tr><td>Caduceus Desktop and Hermes, at start</td><td>Command line</td><td><code>hermes gateway ensure</code> starts Hermes when it is not running. <code>hermes gateway tickets --serve</code> hands out the tickets</td></tr>
+          <tr><td>Hermes and the model server</td><td>OpenAI-style HTTP API</td><td><code>/v1/chat/completions</code> on 127.0.0.1, port 47831</td></tr>
+          <tr><td>Caduceus Desktop and the model server</td><td>OpenAI-style HTTP API</td><td>Model-only chats, streamed, and waking the model when the app opens</td></tr>
+          <tr><td>Caduceus Desktop and the local voice</td><td>Pipe, standard input and output</td><td>Text in as JSON lines, raw sound out. ffmpeg packs it as MP3 for the phone</td></tr>
+          <tr><td>Hermes and its tools</td><td>Built in, or MCP</td><td>Hermes can take more tools from MCP servers. None is set up on this PC</td></tr>
+          <tr><td>Hermes and the online speech service</td><td>Secure WebSocket to Microsoft</td><td>Text to be read aloud. Only when &quot;Allow a voice from the internet&quot; is on in the app</td></tr>
+          <tr><td>Caduceus Desktop and its window</td><td>Local web page</td><td>Served to 127.0.0.1 only, with a secret made at each start</td></tr>
+          <tr><td>Pairing a phone</td><td>QR code</td><td>Shown on the PC, scanned by the app: the relay's address and the keys</td></tr>
+          <tr><td>Caduceus's own requests, inside the tunnel</td><td>HTTP</td><td><code>/caduceus/speak</code>, <code>/caduceus/speak/hermes</code>, <code>/caduceus/voice</code>, <code>/caduceus/model/chat</code>, <code>/caduceus/wake</code>. Caduceus Desktop answers these itself</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="facts">
+    <div>
+      <h2>The VPS</h2>
+      <p><strong>It only passes data on.</strong> The phone and the PC each open a connection to the relay, so no port is opened on the home router. The relay cannot read what goes through it.</p>
+    </div>
+    <div>
+      <h2>The tunnel</h2>
+      <p><strong>Sealed from phone to PC.</strong> The keys are agreed when the phone is paired. The tunnel uses the Noise protocol with X25519, ChaCha20-Poly1305 and BLAKE2s.</p>
+    </div>
+    <div>
+      <h2>Hermes</h2>
+      <p><strong>Caduceus starts it.</strong> When Hermes is not running, for example after a restart of the PC, Caduceus Desktop brings up its background part without opening the Hermes window.</p>
+    </div>
+    <div>
+      <h2>Voice</h2>
+      <p><strong>Nothing leaves your devices unless you allow it.</strong> Speech becomes text on the PC. Answers are read by the voice made on the PC, and by the phone's own voice where the PC has none. The online voice is used only after you switch it on in the app.</p>
+    </div>
+    <div>
+      <h2>Choosing a kind</h2>
+      <p><strong>Press and hold "New chat".</strong> A short tap starts a Hermes chat. The list of earlier chats labels the other two kinds.</p>
+    </div>
+  </section>
+</div>

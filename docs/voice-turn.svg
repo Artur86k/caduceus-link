@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="590" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" viewBox="0 0 420 590" role="img" aria-label="The phone's listener sends each finished phrase to Whisper on the PC. Hermes and the model write the answer. The phone cuts the answer into pieces and asks the speech service for each piece, which comes back as MP3 and is played. A piece the service refuses is spoken by the phone's own voice instead.">
+<rect width="420" height="590" fill="#ffffff"/>
+<defs>
+  <marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0 0 L10 5 L0 10 z" fill="#17201f"/>
+  </marker>
+</defs>
+
+<text x="104" y="22" text-anchor="middle" font-size="11" font-weight="600" letter-spacing="1.2" fill="#17201f" fill-opacity="0.65">PHONE</text>
+<text x="316" y="22" text-anchor="middle" font-size="11" font-weight="600" letter-spacing="1.2" fill="#17201f" fill-opacity="0.65">YOUR PC</text>
+<line x1="210" y1="32" x2="210" y2="556" stroke="#17201f" stroke-opacity="0.3" stroke-dasharray="3 5"/>
+
+<!-- row 1: listener -->
+<rect x="14" y="40" width="180" height="56" rx="10" fill="none" stroke="#17201f" stroke-width="1.4"/>
+<text x="104" y="64" text-anchor="middle" font-size="13.5" font-weight="600" fill="#17201f">Listener</text>
+<text x="104" y="82" text-anchor="middle" font-size="11" fill="#17201f" fill-opacity="0.7">finds phrases, hears you stop</text>
+
+<path d="M104 96 V113 H316 V128" fill="none" stroke="#17201f" stroke-width="1.4" marker-end="url(#arr2)"/>
+<text x="218" y="108" font-size="11" fill="#17201f" fill-opacity="0.85">each finished phrase</text>
+
+<!-- row 2: whisper -->
+<rect x="226" y="130" width="180" height="56" rx="10" fill="none" stroke="#17201f" stroke-width="1.4"/>
+<text x="316" y="154" text-anchor="middle" font-size="13.5" font-weight="600" fill="#17201f">Whisper</text>
+<text x="316" y="172" text-anchor="middle" font-size="11" fill="#17201f" fill-opacity="0.7">speech to text, on your PC</text>
+
+<line x1="316" y1="186" x2="316" y2="218" stroke="#17201f" stroke-width="1.4" marker-end="url(#arr2)"/>
+<text x="306" y="207" text-anchor="end" font-size="11" fill="#17201f" fill-opacity="0.85">your words</text>
+
+<!-- row 3: hermes + model -->
+<rect x="226" y="220" width="180" height="56" rx="10" fill="none" stroke="#17201f" stroke-width="1.4"/>
+<text x="316" y="244" text-anchor="middle" font-size="13.5" font-weight="600" fill="#17201f">Hermes and the model</text>
+<text x="316" y="262" text-anchor="middle" font-size="11" fill="#17201f" fill-opacity="0.7">write the answer</text>
+
+<path d="M316 276 V293 H104 V308" fill="none" stroke="#17201f" stroke-width="1.4" marker-end="url(#arr2)"/>
+<text x="202" y="288" text-anchor="end" font-size="11" fill="#17201f" fill-opacity="0.85">text, as it is written</text>
+
+<!-- row 4: pieces -->
+<rect x="14" y="310" width="180" height="56" rx="10" fill="none" stroke="#17201f" stroke-width="1.4"/>
+<text x="104" y="334" text-anchor="middle" font-size="13.5" font-weight="600" fill="#17201f">Pieces</text>
+<text x="104" y="352" text-anchor="middle" font-size="11" fill="#17201f" fill-opacity="0.7">answer cut into sentences</text>
+
+<path d="M150 366 V383 H316 V398" fill="none" stroke="#17201f" stroke-width="1.4" marker-end="url(#arr2)"/>
+<text x="218" y="378" font-size="11" fill="#17201f" fill-opacity="0.85">one piece of text</text>
+
+<line x1="60" y1="366" x2="60" y2="398" stroke="#17201f" stroke-width="1.4" stroke-dasharray="4 4" marker-end="url(#arr2)"/>
+<text x="68" y="388" font-size="11" fill="#17201f" fill-opacity="0.85">if refused</text>
+
+<!-- row 5: phone's own voice, speech service -->
+<rect x="14" y="400" width="180" height="56" rx="10" fill="none" stroke="#17201f" stroke-width="1.4" stroke-dasharray="5 4"/>
+<text x="104" y="424" text-anchor="middle" font-size="13.5" font-weight="600" fill="#17201f">Phone's own voice</text>
+<text x="104" y="442" text-anchor="middle" font-size="11" fill="#17201f" fill-opacity="0.7">built into the phone, instant</text>
+
+<rect x="226" y="400" width="180" height="56" rx="10" fill="none" stroke="#17201f" stroke-width="1.4"/>
+<text x="316" y="424" text-anchor="middle" font-size="13.5" font-weight="600" fill="#17201f">Speech service</text>
+<text x="316" y="442" text-anchor="middle" font-size="11" fill="#17201f" fill-opacity="0.7">asked through Hermes</text>
+
+<path d="M316 456 V473 H150 V488" fill="none" stroke="#17201f" stroke-width="1.4" marker-end="url(#arr2)"/>
+<text x="306" y="468" text-anchor="end" font-size="11" fill="#17201f" fill-opacity="0.85">MP3, about 6 KB a second</text>
+
+<line x1="60" y1="456" x2="60" y2="488" stroke="#17201f" stroke-width="1.4" stroke-dasharray="4 4" marker-end="url(#arr2)"/>
+
+<!-- row 6: loudspeaker -->
+<rect x="14" y="490" width="180" height="56" rx="10" fill="none" stroke="#17201f" stroke-width="1.4"/>
+<text x="104" y="514" text-anchor="middle" font-size="13.5" font-weight="600" fill="#17201f">Loudspeaker</text>
+<text x="104" y="532" text-anchor="middle" font-size="11" fill="#17201f" fill-opacity="0.7">MP3 decoded on the phone</text>
+
+<text x="210" y="578" text-anchor="middle" font-size="11" fill="#17201f" fill-opacity="0.7">everything that crosses the dotted line is sealed end to end</text>
+</svg>

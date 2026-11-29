@@ -1,0 +1,1099 @@
+package app.caduceus
+
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import java.io.File
+
+/**
+ * A small round button that floats above the chat. All buttons on the chat screen are this one,
+ * so their size is set in a single place.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun FloatButton(
+    painter: Painter,
+    description: String,
+    modifier: Modifier = Modifier,
+    filled: Boolean = false,
+    enabled: Boolean = true,
+    tint: Color? = null,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        modifier
+            .size(BUTTON)
+            .alpha(if (enabled) 1f else 0.4f)
+            .shadow(3.dp, CircleShape)
+            .clip(CircleShape)
+            .background(if (filled) scheme.primary else scheme.surfaceContainerHighest.copy(alpha = 0.94f))
+            .combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(painter, description, Modifier.size(BUTTON_ICON), tint = tint ?: if (filled) scheme.onPrimary else scheme.onSurface)
+    }
+}
+
+private val BUTTON = 32.dp
+private val BUTTON_ICON = 17.dp
+
+@Composable
+fun ChatScreen(model: AppModel, onSessions: () -> Unit, onSettings: () -> Unit) {
+    // One way of saving for everything in the chat: pictures, audio clips, pages and files.
+    androidx.compose.runtime.CompositionLocalProvider(LocalSaver provides rememberSaver()) { ChatBody(model, onSessions, onSettings) }
+}
+
+@Composable
+private fun ChatBody(model: AppModel, onSessions: () -> Unit, onSettings: () -> Unit) {
+    // Going back from a chat shows the list of chats. Going back from the list leaves the app.
+    androidx.activity.compose.BackHandler(onBack = onSessions)
+    val link by Link.state.collectAsState()
+    val list = rememberLazyListState()
+    val snackbar = remember { SnackbarHostState() }
+    var follow by remember { mutableStateOf(true) }
+    var zoomed by remember { mutableStateOf<File?>(null) }
+    val density = LocalDensity.current
+    var topPx by remember { mutableStateOf(0) }
+    var bottomPx by remember { mutableStateOf(0) }
+    val background = MaterialTheme.colorScheme.background
+
+    LaunchedEffect(model.message) {
+        model.message?.let {
+            snackbar.showSnackbar(it)
+            model.message = null
+        }
+    }
+
+    // Keep the newest words in view, unless the reader has scrolled up to look at something.
+    // Only a finger on the list changes that choice; the keyboard opening or new text arriving does not.
+    var dragged by remember { mutableStateOf(false) }
+    LaunchedEffect(list) {
+        list.interactionSource.interactions.collect { if (it is androidx.compose.foundation.interaction.DragInteraction.Start) dragged = true }
+    }
+    LaunchedEffect(list.isScrollInProgress) {
+        if (!list.isScrollInProgress && dragged) {
+            dragged = false
+            follow = !list.canScrollForward
+        }
+    }
+    val count = model.items.size
+    val tail = (model.items.lastOrNull() as? AssistantItem)?.let { it.text.length + it.thinking.length } ?: 0
+    val viewport by remember { androidx.compose.runtime.derivedStateOf { list.layoutInfo.viewportSize.height } }
+    LaunchedEffect(count, tail, model.busy, viewport, model.sessionId, bottomPx) {
+        if (follow && count > 0) list.scrollToItem(count)
+    }
+
+    // The chat fills the whole screen. The title, the buttons and the message field float above it,
+    // and the text fades out as it slides under them.
+    Box(Modifier.fillMaxSize().background(background).imePadding()) {
+        if (model.items.isEmpty() && !model.loading) {
+            Text(
+                if (!link.online) tr("Waiting for the connection to %s.", model.pairing.pc.ifEmpty { tr("the PC") })
+                else if (model.temporary && model.chatKind == ChatKind.Raw) tr("Temporary chat with the model alone. Nothing of it is kept on the phone or on the PC.")
+                else if (model.temporary) tr("Temporary chat. Hermes works without its notes about you, and the chat is erased from the PC when you leave it.")
+                else if (model.chatKind == ChatKind.Raw) tr("Talk to the model alone. No tools and no memory. This chat stays on the phone.")
+                else if (model.chatKind == ChatKind.Clean) tr("Hermes without its notes about you. Type, send a picture, or tap the microphone.")
+                else if (link.online) tr("Ask Hermes anything.\nType, send a picture, or tap the microphone.")
+                else tr("Waiting for the connection to %s.", model.pairing.pc.ifEmpty { tr("the PC") }),
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.align(Alignment.Center).padding(32.dp),
+            )
+        }
+        LazyColumn(
+            state = list,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 12.dp, end = 12.dp,
+                top = with(density) { topPx.toDp() }, bottom = with(density) { bottomPx.toDp() },
+            ),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(model.items, key = { it.key }) { item -> ItemView(item, model, onZoom = { zoomed = it }) }
+            item(key = "footer") { Footer(model) }
+        }
+        if (model.loading) CircularProgressIndicator(Modifier.align(Alignment.Center))
+
+        Box(
+            Modifier.align(Alignment.TopCenter).fillMaxWidth().onSizeChanged { topPx = it.height }
+                .background(Brush.verticalGradient(0f to background.copy(alpha = 0.92f), 0.28f to background.copy(alpha = 0.6f), 0.62f to background.copy(alpha = 0.3f), 1f to Color.Transparent))
+                .statusBarsPadding().padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 22.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // The title floats in a pill of its own, like the buttons, so it stays readable over the chat.
+                Box(Modifier.weight(1f)) {
+                    // A tap on the title shows the model of the chat, and for a new chat lets one be picked.
+                    var picking by remember { mutableStateOf(false) }
+                    if (picking) ModelPicker(model) { picking = false }
+                    Column(
+                        Modifier.shadow(3.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
+                            .clickable(enabled = model.chatKind != ChatKind.Raw, onClickLabel = tr("Choose the model")) {
+                                picking = true
+                                model.loadModels(force = true)
+                            }
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.94f))
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            model.title.ifEmpty { tr("New chat") },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        StatusLine(link, model.pairing.pc)
+                        if (model.chatKind != ChatKind.Hermes) {
+                            Text(
+                                if (model.temporary) tr("Temporary chat") + " · " + (if (model.chatKind == ChatKind.Raw) tr("Model only") else "Hermes")
+                                else if (model.chatKind == ChatKind.Raw) tr("Model only") else tr("Clean Hermes chat"),
+                                maxLines = 1,
+                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                        model.shownModel?.let { ModelLine(it, model.modelOpen) }
+                    }
+                }
+                // A tap starts a chat with Hermes as usual. A long press offers the other kinds.
+                Box {
+                    var kinds by remember { mutableStateOf(false) }
+                    FloatButton(painterResource(R.drawable.ic_chat_add), tr("New chat"), onLongClick = { kinds = true }) { model.newChat() }
+                    DropdownMenu(expanded = kinds, onDismissRequest = { kinds = false }) {
+                        for ((kind, name, what) in listOf(
+                            Triple(ChatKind.Hermes to false, tr("Hermes chat"), tr("Tools, memory and skills, as usual.")),
+                            Triple(ChatKind.Clean to false, tr("Clean Hermes chat"), tr("Tools, but none of Hermes's notes about you and no learned skills.")),
+                            Triple(ChatKind.Raw to false, tr("Model only"), tr("Straight to the model: no tools and no memory. Kept on this phone only.")),
+                            Triple(ChatKind.Clean to true, tr("Temporary chat"), tr("Hermes with its tools, but without its notes about you. In no list, and erased from the PC when you leave it.")),
+                            Triple(ChatKind.Raw to true, tr("Temporary chat, model only"), tr("Straight to the model. Nothing is kept anywhere.")),
+                        )) {
+                            if (kind == (ChatKind.Clean to true)) androidx.compose.material3.HorizontalDivider()
+                            DropdownMenuItem(
+                                text = {
+                                    Column(Modifier.width(250.dp)) {
+                                        Text(name, style = MaterialTheme.typography.titleSmall)
+                                        Text(what, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                },
+                                onClick = {
+                                    kinds = false
+                                    model.newChat(kind.first, kind.second)
+                                },
+                            )
+                        }
+                    }
+                }
+                FloatButton(painterResource(R.drawable.ic_history), tr("Earlier chats"), onClick = onSessions)
+                FloatButton(
+                    painterResource(if (model.speakReplies) R.drawable.ic_volume else R.drawable.ic_volume_off),
+                    if (model.speakReplies) tr("Replies are read aloud") else tr("Replies are not read aloud"),
+                    tint = if (model.speakReplies) MaterialTheme.colorScheme.primary else null,
+                ) { model.toggleSpeakReplies() }
+                FloatButton(rememberVectorPainter(Icons.Filled.Settings), tr("Settings"), onClick = onSettings)
+            }
+        }
+
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { bottomPx = it.height }
+                .background(Brush.verticalGradient(0f to Color.Transparent, 0.5f to background.copy(alpha = 0.35f), 1f to background.copy(alpha = 0.7f)))
+                .navigationBarsPadding().padding(top = 22.dp),
+        ) {
+            InputBar(model, link.online, onSent = { follow = true })
+        }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = with(density) { bottomPx.toDp() }))
+    }
+
+    zoomed?.let { file -> PictureViewer(file) { zoomed = null } }
+
+    if (model.cloudAsk) {
+        val m = model.shownModel
+        AlertDialog(
+            onDismissRequest = { model.cloudAsk = false },
+            title = { Text(tr("Use a cloud model?")) },
+            text = {
+                Text(
+                    if (m != null && m.local == false) {
+                        tr("This chat runs on %1\$s, a model of %2\$s that is not on your PC. What you write, say and send in this chat goes to that service.", m.model, m.providerName)
+                    } else {
+                        tr("Models that run outside your PC are hidden. To see them, turn on \"Allow cloud models\" in the settings.")
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    model.changeCloudModels(true)
+                    model.cloudAsk = false
+                }) { Text(tr("Allow cloud models")) }
+            },
+            dismissButton = { TextButton(onClick = { model.cloudAsk = false }) { Text(tr("Not now")) } },
+        )
+    }
+}
+
+/** A word on where a model runs, to follow its name. */
+private fun place(m: ModelChoice): String = when (m.local) {
+    true -> " · " + tr("local")
+    false -> " · " + tr("cloud")
+    null -> ""
+}
+
+/** The model of the chat, under its title. The small arrow says that another can still be picked. */
+@Composable
+private fun ModelLine(m: ModelChoice, open: Boolean) {
+    Text(
+        m.model + place(m) + if (open) "  ▾" else "",
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        color = if (m.local == false) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.labelSmall,
+    )
+}
+
+/** The models Hermes offers. One is picked for a new chat; a chat that has begun only names its own. */
+@Composable
+private fun ModelPicker(model: AppModel, onClose: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val list = model.modelList
+    val shown = model.shownModel
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(tr("Model")) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (!model.modelOpen) {
+                    Text(
+                        if (shown != null) tr("This chat runs on %s. A chat keeps the model it began with. To use another model, start a new chat.", shown.model + place(shown))
+                        else tr("A chat keeps the model it began with. To use another model, start a new chat."),
+                    )
+                } else {
+                    Text(
+                        tr("For this new chat and the chats you start after it."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                    ModelRow(tr("As set in Hermes"), list.standard?.let { it.model + place(it) }.orEmpty(), model.pickedModel == null) {
+                        model.pickModel(null)
+                        onClose()
+                    }
+                    // The models on the PC come first.
+                    val offered = list.all.filter { it.local == true || model.cloudModels }.sortedBy { it.local != true }
+                    for (models in offered.groupBy { it.provider }.values) {
+                        androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                        Text(
+                            models.first().providerName + place(models.first()),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (models.first().local == false) scheme.tertiary else scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+                        )
+                        for (m in models) {
+                            ModelRow(m.model, "", model.pickedModel == m) {
+                                model.pickModel(m)
+                                onClose()
+                            }
+                        }
+                    }
+                    if (!model.cloudModels && list.all.any { it.local != true }) {
+                        androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                        Text(
+                            tr("Models that run outside your PC are hidden. To see them, turn on \"Allow cloud models\" in the settings."),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    if (model.modelsLoading && list.all.isEmpty()) CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp))
+                    model.modelsError?.let {
+                        Text(tr("The list of models could not be read: %s", it), style = MaterialTheme.typography.bodySmall, color = scheme.error)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text(tr("Close")) } },
+    )
+}
+
+@Composable
+private fun ModelRow(name: String, note: String, chosen: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (chosen) Icon(Icons.Filled.Check, tr("Chosen"), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary) else Spacer(Modifier.size(20.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.bodyLarge)
+            if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** The time of day, with the date added for anything that is not from today. */
+fun clock(ms: Long): String {
+    val day = 24L * 3600 * 1000
+    val zone = java.util.TimeZone.getDefault()
+    val today = (System.currentTimeMillis() + zone.getOffset(System.currentTimeMillis())) / day == (ms + zone.getOffset(ms)) / day
+    return java.text.SimpleDateFormat(if (today) "HH:mm:ss" else "d MMM, HH:mm", Lang.locale).format(java.util.Date(ms))
+}
+
+/** A length of time in plain words: 8 s, 2 min 05 s, 1 h 03 min. */
+fun span(ms: Long): String {
+    val s = (ms + 500) / 1000
+    return when {
+        s < 60 -> tr("%d s", s)
+        s < 3600 -> tr("%d min %02d s", s / 60, s % 60)
+        else -> tr("%d h %02d min", s / 3600, s % 3600 / 60)
+    }
+}
+
+/** The current time, refreshed every second while [active]. */
+@Composable
+private fun ticking(active: Boolean): Long = androidx.compose.runtime.produceState(System.currentTimeMillis(), active) {
+    while (active) {
+        value = System.currentTimeMillis()
+        kotlinx.coroutines.delay(1000)
+    }
+}.value
+
+@Composable
+private fun TimeNote(text: String) {
+    Text(text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun StatusLine(link: LinkState, pc: String) {
+    val name = pc.ifEmpty { tr("the PC") }
+    val (color, text) = when (link.state) {
+        "online" -> Color(0xFF2E9E5B) to tr("Connected to %s", name)
+        "connecting" -> Color(0xFFE0A030) to tr("Connecting to %s", name)
+        "offline" -> MaterialTheme.colorScheme.error to tr("Offline: %s", link.detail.ifEmpty { tr("no connection") })
+        else -> MaterialTheme.colorScheme.outline to tr("Not connected")
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+        Text(
+            "  $text",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun Footer(model: AppModel) {
+    val last = model.items.lastOrNull()
+    val quiet = model.busy && !((last as? AssistantItem)?.streaming == true) && !(last is ToolItem && !last.done) &&
+        !(last is ApprovalItem && last.answer == null) && !(last is QuestionItem && !last.answered)
+    val timed = model.busy && model.showTimes && model.turnStarted > 0
+    // What goes on before an answer begins, so that a long wait does not look like a lost connection.
+    val loading = model.modelWaking
+    if (loading || model.warming) {
+        val now = ticking(loading)
+        val waited = now - model.wakeStartedAt
+        if (!loading || waited > 2500) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                Text(
+                    "  " + if (loading) tr("The model is loading on the PC: %s", span(waited)) else tr("Preparing the new chat"),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+    if (quiet || timed) {
+        val now = ticking(timed)
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+            if (quiet) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+            Text(
+                (if (quiet) "  " else "") + if (timed) tr(if (quiet) "Hermes is working for %s" else "Working for %s", span(now - model.turnStarted)) else tr(if (quiet) "Hermes is working" else "Working"),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    } else {
+        Spacer(Modifier.height(1.dp))
+    }
+}
+
+@Composable
+private fun ItemView(item: Item, model: AppModel, onZoom: (File) -> Unit) {
+    when (item) {
+        is UserItem -> UserBubble(item, model.showTimes, onZoom)
+        is AssistantItem -> AssistantBlock(item, model, onZoom)
+        is ToolItem -> ToolRow(item, model.showTimes)
+        is ApprovalItem -> ApprovalCard(item, model)
+        is QuestionItem -> QuestionCard(item, model)
+        is NoticeItem -> if (item.quiet) {
+            Text(item.text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        } else {
+            Text(item.text, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+@Composable
+private fun Picture(file: File, modifier: Modifier, onClick: (() -> Unit)? = null) {
+    val bitmap = rememberPicture(file)
+    val shaped = modifier.clip(RoundedCornerShape(12.dp))
+    if (bitmap == null) {
+        Box(shaped.height(120.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh))
+    } else {
+        Image(
+            bitmap, null, contentScale = ContentScale.FillWidth,
+            modifier = if (onClick != null) shaped.clickable(onClick = onClick) else shaped,
+        )
+    }
+}
+
+@Composable
+private fun UserBubble(item: UserItem, showTimes: Boolean, onZoom: (File) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Column(Modifier.widthIn(max = 320.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (f in item.images) Picture(f, Modifier.width(220.dp)) { onZoom(f) }
+            for (f in item.files) FileChip(f.name, f.size)
+            if (item.text.isNotEmpty()) {
+                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp)) {
+                    SelectionContainer {
+                        Text(
+                            item.text,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        )
+                    }
+                }
+            }
+            val sent = if (showTimes && item.at > 0) clock(item.at) else ""
+            if (item.voice || sent.isNotEmpty()) TimeNote(listOf(if (item.voice) tr("spoken") else "", sent).filter { it.isNotEmpty() }.joinToString("  ·  "))
+        }
+    }
+}
+
+/** A file that goes or went with a message: its name, its size when known, and a cross to take it out again. */
+@Composable
+private fun FileChip(name: String, size: Long, onRemove: (() -> Unit)? = null) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(12.dp)) {
+        Row(
+            Modifier.widthIn(max = 260.dp).padding(start = 10.dp, end = if (onRemove == null) 12.dp else 4.dp, top = 7.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(painterResource(R.drawable.ic_file), null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f, fill = false)) {
+                Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                if (size > 0) {
+                    Text(
+                        if (size < 1024 * 1024) "%.0f KB".format(maxOf(1.0, size / 1024.0)) else "%.1f MB".format(size / 1048576.0),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (onRemove != null) {
+                Box(Modifier.size(28.dp).clip(CircleShape).clickable(onClick = onRemove), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Close, tr("Remove this file"), Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * A page Hermes made, such as a chart, shown inside the chat. It is drawn by the phone's own web
+ * view from the file fetched from the PC. The page may run its own script, because that is how a
+ * chart draws itself, but it cannot read files on the phone and cannot lead anywhere else.
+ */
+@Composable
+private fun Page(file: File) {
+    var full by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        // As tall as the page itself turns out to be, within reason: a chart is not a whole screen.
+        var tall by remember(file) { mutableStateOf(300) }
+        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            PageView(file, Modifier.fillMaxWidth().height(tall.dp)) { tall = it.coerceIn(140, 640) }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("Page from Hermes"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = { full = true }) { Text(tr("Open full screen")) }
+            val save = LocalSaver.current
+            TextButton(onClick = { save(file) }) { Text(tr("Save")) }
+        }
+    }
+    if (full) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { full = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                Column {
+                    TextButton(onClick = { full = false }) { Text(tr("Close")) }
+                    PageView(file, Modifier.fillMaxSize())
+                }
+            }
+        }
+    }
+}
+
+@android.annotation.SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun PageView(file: File, modifier: Modifier, onHeight: (Int) -> Unit = {}) {
+    val text = remember(file) { runCatching { file.readText() }.getOrDefault("") }
+    androidx.compose.ui.viewinterop.AndroidView(
+        modifier = modifier,
+        factory = { context ->
+            android.webkit.WebView(context).apply {
+                settings.javaScriptEnabled = true // a chart draws itself with a script
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                settings.builtInZoomControls = true
+                settings.displayZoomControls = false
+                // Laid out for the width of the phone, not shrunk from the width of a desktop
+                // screen: the letters of a chart stay readable.
+                settings.useWideViewPort = false
+                webViewClient = object : android.webkit.WebViewClient() {
+                    // The page stays what Hermes made: a tap on a link in it does not load another page here.
+                    override fun shouldOverrideUrlLoading(view: android.webkit.WebView?, request: android.webkit.WebResourceRequest?) = true
+
+                    override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                        // How far down the page's own content reaches. Not the height of the page:
+                        // many pages stretch themselves to fill whatever window they are given.
+                        val reach = "(function(){var b=document.body,m=0;if(!b)return 0;for(var i=0;i<b.children.length;i++){" +
+                            "var r=b.children[i].getBoundingClientRect();if(r.height>0&&r.bottom>m)m=r.bottom;}return Math.ceil(m+window.scrollY);})()"
+                        view?.evaluateJavascript(reach) { v ->
+                            v?.trim('"')?.toDoubleOrNull()?.takeIf { it > 0 }?.let { onHeight(it.toInt() + 16) }
+                        }
+                    }
+                }
+                loadDataWithBaseURL(
+                    "https://page.invalid/", text,
+                    if (file.name.endsWith(".svg", ignoreCase = true)) "image/svg+xml" else "text/html", "utf-8", null,
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun AssistantBlock(item: AssistantItem, model: AppModel, onZoom: (File) -> Unit) {
+    val shown = remember(item.text) { withoutMediaLines(item.text) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (item.thinking.isNotBlank()) Thinking(item, shown.isBlank())
+        if (shown.isNotBlank()) {
+            SelectionContainer { RichText(shown, MaterialTheme.colorScheme.onSurface) }
+        }
+        for (f in item.pictures) Picture(f, Modifier.fillMaxWidth()) { onZoom(f) }
+        for (f in item.videos) VideoCard(f)
+        for (f in item.pages) Page(f)
+        val save = LocalSaver.current
+        val context = LocalContext.current
+        for (clip in item.audio) Row(verticalAlignment = Alignment.CenterVertically) {
+            val playing = model.clipPlaying(clip)
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.clickable { model.playClip(clip) },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                    Icon(
+                        painterResource(if (playing) R.drawable.ic_stop else R.drawable.ic_volume),
+                        null,
+                        Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    Text(
+                        if (playing) "  " + tr("Stop") else "  " + tr("Play audio from Hermes"),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+            }
+            TextButton(onClick = { save(clip) }) { Text(tr("Save")) }
+        }
+        // A file the chat cannot show stays on the PC. Saving fetches it first.
+        for (remote in item.downloads) Row(verticalAlignment = Alignment.CenterVertically) {
+            Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(8.dp), modifier = Modifier.weight(1f, fill = false)) {
+                Text(tr("File on the PC: %s", remote.name), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+            }
+            TextButton(onClick = {
+                android.widget.Toast.makeText(context, tr("Fetching the file from the PC"), android.widget.Toast.LENGTH_SHORT).show()
+                model.fetchForSaving(remote) { got ->
+                    if (got != null) save(got)
+                    else android.widget.Toast.makeText(context, tr("%s (could not be fetched)", remote.name), android.widget.Toast.LENGTH_LONG).show()
+                }
+            }) { Text(tr("Save")) }
+        }
+        for (name in item.files) {
+            Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(8.dp)) {
+                Text(tr("File on the PC: %s", name), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+            }
+        }
+        if (!item.streaming && shown.isNotBlank()) {
+            val speaking = model.speakingKey == item.key
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { model.speak(item) }, modifier = Modifier.size(26.dp)) {
+                    Icon(
+                        painterResource(if (speaking) R.drawable.ic_stop else R.drawable.ic_volume),
+                        if (speaking) tr("Stop reading") else tr("Read aloud"),
+                        modifier = Modifier.size(15.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (model.showTimes && item.at > 0) {
+                    TimeNote("  " + clock(item.at) + (item.took?.let { "  ·  " + tr("after %s", span(it)) } ?: ""))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Thinking(item: AssistantItem, answerPending: Boolean) {
+    var open by remember(item.key) { mutableStateOf(false) }
+    val live = item.streaming && answerPending
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth().clickable { open = !open },
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                if (live) tr("Thinking") else if (open) tr("Thoughts (tap to hide)") else tr("Thoughts (tap to show)"),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (open) {
+                Text(item.thinking.trim(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else if (live) {
+                Text(
+                    item.thinking.takeLast(160).replace('\n', ' ').trim(),
+                    maxLines = 2,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+private fun toolLabel(name: String): String = when (name) {
+    "terminal" -> tr("Running a command")
+    "execute_code" -> tr("Running code")
+    "read_file" -> tr("Reading a file")
+    "patch", "write_file" -> tr("Editing a file")
+    "web_search" -> tr("Searching the web")
+    "web_extract" -> tr("Reading a web page")
+    "vision_analyze" -> tr("Looking at a picture")
+    "browser_exec" -> tr("Using the browser")
+    "delegate_task" -> tr("Handing work to a helper")
+    "memory" -> tr("Using memory")
+    "image_generate" -> tr("Making a picture")
+    else -> name.replace('_', ' ').replaceFirstChar { it.uppercase() }
+}
+
+@Composable
+private fun ToolRow(item: ToolItem, showTimes: Boolean) {
+    val running = showTimes && !item.done && item.at > 0
+    val now = ticking(running)
+    val time = when {
+        !showTimes -> ""
+        item.took != null -> "  ·  ${span(item.took)}"
+        running -> "  ·  ${span(now - item.at)}"
+        else -> ""
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (item.done) {
+            Icon(Icons.Filled.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+        }
+        Text("  ${toolLabel(item.name)}$time", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun ApprovalCard(item: ApprovalItem, model: AppModel) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(item.title, style = MaterialTheme.typography.titleSmall)
+            if (item.detail.isNotBlank()) {
+                Text(item.detail, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, maxLines = 14, overflow = TextOverflow.Ellipsis)
+            }
+            when (item.answer) {
+                null -> {
+                    if ("once" in item.choices) {
+                        Button(onClick = { model.answerApproval(item, "once") }, modifier = Modifier.fillMaxWidth()) { Text(tr("Allow once")) }
+                    }
+                    if ("session" in item.choices) {
+                        OutlinedButton(onClick = { model.answerApproval(item, "session") }, modifier = Modifier.fillMaxWidth()) { Text(tr("Allow for this chat")) }
+                    }
+                    TextButton(onClick = { model.answerApproval(item, "deny") }, modifier = Modifier.fillMaxWidth()) { Text(tr("Deny")) }
+                }
+                "deny" -> Text(tr("Denied"), style = MaterialTheme.typography.labelLarge)
+                else -> Text(tr("Allowed"), style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuestionCard(item: QuestionItem, model: AppModel) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(tr("Hermes asks"), style = MaterialTheme.typography.titleSmall)
+            Text(item.question, style = MaterialTheme.typography.bodyLarge)
+            if (!item.answered) {
+                for (choice in item.choices) {
+                    OutlinedButton(onClick = { model.answerQuestion(item, choice) }, modifier = Modifier.fillMaxWidth()) { Text(choice) }
+                }
+                Text(if (item.choices.isEmpty()) tr("Type your answer below.") else tr("Or type another answer below."), style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+/** Shown during a hands-free conversation: what the app is doing, and the words it has understood so far. */
+@Composable
+private fun TalkPanel(model: AppModel) {
+    val scheme = MaterialTheme.colorScheme
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        view.keepScreenOn = true // a conversation should not end because the screen timed out
+        onDispose { view.keepScreenOn = false }
+    }
+    val loadingFor = if (model.modelWaking) ticking(true) - model.wakeStartedAt else 0L
+    val (label, colour) = if (loadingFor > 2500 && (model.talkPhase == AppModel.Talk.Thinking || model.talkPhase == AppModel.Talk.Listening)) {
+        tr("The model is loading on the PC: %s", span(loadingFor)) to scheme.outline
+    } else when (model.talkPhase) {
+        AppModel.Talk.Listening -> tr("Listening. Just talk.") to scheme.primary
+        AppModel.Talk.Hearing -> tr("Hearing you") to scheme.primary
+        AppModel.Talk.Thinking -> tr("Hermes is thinking. Tap here to cancel.") to scheme.outline
+        AppModel.Talk.Speaking -> (if (model.talkByVoice) tr("Hermes is speaking. Talk or tap here to interrupt.") else tr("Hermes is speaking. Tap here to interrupt.")) to Color(0xFF2E9E5B)
+    }
+    val live = model.talkPhase == AppModel.Talk.Listening || model.talkPhase == AppModel.Talk.Hearing
+    val dot by androidx.compose.animation.core.animateDpAsState(if (live) 10.dp + 18.dp * model.talkLevel.coerceIn(0f, 1f) else 12.dp, label = "level")
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = scheme.surfaceContainerHighest.copy(alpha = 0.94f),
+        shadowElevation = 3.dp,
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { model.tapInterrupt() },
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(dot).clip(CircleShape).background(colour))
+            }
+            Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                Text(label, style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+                if (model.talkHeard.isNotBlank()) {
+                    Text(
+                        model.talkHeard,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InputBar(model: AppModel, online: Boolean, onSent: () -> Unit) {
+    val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    var text by rememberSaveable { mutableStateOf("") }
+    var menu by remember { mutableStateOf(false) }
+    var levels by remember { mutableStateOf(false) }
+    var cameraFile by remember { mutableStateOf<File?>(null) }
+
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) model.addPicture(uri)
+    }
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        uris.forEach { model.addFile(it) }
+    }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        val f = cameraFile
+        if (taken && f != null) model.addPicture(f)
+    }
+
+    fun openCamera() {
+        val f = model.newCameraFile()
+        cameraFile = f
+        takePhoto.launch(FileProvider.getUriForFile(context, context.packageName + ".files", f))
+    }
+
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) openCamera() else model.message = tr("The camera permission is needed to take a photo.")
+    }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        when {
+            !granted -> model.message = tr("The microphone permission is needed for voice.")
+            model.handsFree -> model.startTalk()
+            else -> model.startRecording()
+        }
+    }
+
+    fun granted(permission: String) = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+    val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    val question = model.items.any { it is QuestionItem && !it.answered }
+
+    Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (model.pendingImages.isNotEmpty()) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (f in model.pendingImages.toList()) {
+                    Box {
+                        Picture(f, Modifier.width(84.dp))
+                        Box(
+                            Modifier.align(Alignment.TopEnd).padding(3.dp).size(22.dp).clip(CircleShape).background(Color(0x99000000))
+                                .clickable { model.pendingImages.remove(f) },
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Filled.Close, tr("Remove this picture"), Modifier.size(14.dp), tint = Color.White) }
+                    }
+                }
+            }
+        }
+        if (model.pendingFiles.isNotEmpty()) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (f in model.pendingFiles.toList()) FileChip(f.name, f.size) { model.removePendingFile(f) }
+            }
+        }
+        if (model.recording || model.transcribing) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 6.dp)) {
+                Box(Modifier.size(10.dp).clip(CircleShape).background(if (model.recording) Color(0xFFD03030) else scheme.outline))
+                Text(
+                    if (model.recording) "  " + tr("Recording. Tap the square to send.") else "  " + tr("Turning your words into text"),
+                    color = scheme.onBackground,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                if (model.recording) TextButton(onClick = { model.stopRecording(send = false) }) { Text(tr("Cancel")) }
+            }
+        }
+        if (model.talkOn) TalkPanel(model)
+        // The buttons sit on the last line of the field, so they stay in place while the text grows upward.
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Box(Modifier.padding(bottom = 4.dp)) {
+                FloatButton(rememberVectorPainter(Icons.Filled.Add), tr("Add a picture or a file"), enabled = !model.recording) { menu = true }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(tr("Photo library")) },
+                        leadingIcon = { Icon(painterResource(R.drawable.ic_image), null) },
+                        onClick = {
+                            menu = false
+                            pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(tr("Take a photo")) },
+                        leadingIcon = { Icon(painterResource(R.drawable.ic_camera), null) },
+                        onClick = {
+                            menu = false
+                            if (granted(Manifest.permission.CAMERA)) openCamera() else cameraPermission.launch(Manifest.permission.CAMERA)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(tr("File")) },
+                        leadingIcon = { Icon(painterResource(R.drawable.ic_file), null) },
+                        onClick = {
+                            menu = false
+                            pickFiles.launch(arrayOf("*/*"))
+                        },
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = scheme.surfaceContainerHighest.copy(alpha = 0.94f),
+                shadowElevation = 3.dp,
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+                modifier = Modifier.weight(1f),
+            ) {
+                BasicTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+                    cursorBrush = SolidColor(scheme.primary),
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                    decorationBox = { field ->
+                        Box {
+                            if (text.isEmpty()) {
+                                Text(
+                                    if (question) tr("Your answer") else if (online) tr(if (model.chatKind == ChatKind.Raw) "Message the model" else "Message Hermes") else tr("Waiting for the PC"),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                            field()
+                        }
+                    },
+                )
+            }
+
+            Box(Modifier.padding(bottom = 4.dp)) {
+                val name = tr(AppModel.LEVELS.firstOrNull { it.first == model.thinking }?.second ?: tr("Hermes setting"))
+                FloatButton(
+                    painterResource(if (model.thinking in setOf("low", "medium", "high")) R.drawable.ic_bulb else R.drawable.ic_bulb_outline),
+                    tr("Thinking: %s", name),
+                    tint = when (model.thinking) {
+                        "none" -> scheme.onSurface.copy(alpha = 0.35f)
+                        "" -> null
+                        else -> scheme.primary
+                    },
+                ) { levels = true }
+                DropdownMenu(expanded = levels, onDismissRequest = { levels = false }) {
+                    Text(
+                        tr("How hard Hermes thinks"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                    for ((level, label) in AppModel.LEVELS) {
+                        DropdownMenuItem(
+                            text = { Text(if (level == "none") tr("Off, fastest answers") else tr(label)) },
+                            leadingIcon = {
+                                if (level == model.thinking) Icon(Icons.Filled.Check, tr("Chosen")) else Spacer(Modifier.size(24.dp))
+                            },
+                            onClick = {
+                                levels = false
+                                model.changeThinking(level)
+                            },
+                        )
+                    }
+                }
+            }
+
+            val hasContent = text.isNotBlank() || model.pendingImages.isNotEmpty() || model.pendingFiles.isNotEmpty()
+            Box(Modifier.padding(bottom = 4.dp)) {
+                when {
+                    model.recording -> FloatButton(painterResource(R.drawable.ic_stop), tr("Send the recording"), filled = true) {
+                        model.stopRecording(send = true)
+                    }
+                    model.talkOn && !hasContent -> FloatButton(painterResource(R.drawable.ic_stop), tr("End the conversation"), filled = true) {
+                        model.endTalk()
+                    }
+                    model.busy && !question -> FloatButton(painterResource(R.drawable.ic_stop), tr("Stop the answer")) { model.stop() }
+                    hasContent -> FloatButton(rememberVectorPainter(Icons.AutoMirrored.Filled.Send), tr("Send"), filled = true, enabled = online) {
+                        if (android.os.Build.VERSION.SDK_INT >= 33 && model.shouldAskForNotifications()) {
+                            notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        if (model.maySend()) {
+                            model.send(text)
+                            text = ""
+                            onSent()
+                        }
+                    }
+                    else -> FloatButton(
+                        painterResource(R.drawable.ic_mic),
+                        if (model.handsFree) tr("Start a conversation") else tr("Record a voice message"),
+                        enabled = online && !model.transcribing,
+                    ) {
+                        when {
+                            !granted(Manifest.permission.RECORD_AUDIO) -> micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                            model.handsFree -> model.startTalk()
+                            else -> model.startRecording()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

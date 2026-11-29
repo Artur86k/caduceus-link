@@ -1,0 +1,3040 @@
+package app.caduceus
+
+import android.app.Application
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.URLEncoder
+import java.util.UUID
+
+// ---- what the chat screen shows ----
+
+sealed interface Item {
+    val key: String
+}
+
+data class UserItem(
+    override val key: String,
+    val text: String,
+    val images: List<File> = emptyList(),
+    val voice: Boolean = false,
+    /** Paths on the PC of pictures sent earlier, found in a reopened chat. Fetched on demand. */
+    val remote: List<String> = emptyList(),
+    /** When it was sent, in milliseconds since 1970. Zero when unknown. */
+    val at: Long = System.currentTimeMillis(),
+    /** Files sent with the message that are not pictures. */
+    val files: List<SentFile> = emptyList(),
+) : Item
+
+/** A file that went with a message: its name and, when the phone still knows it, its size in bytes. */
+data class SentFile(val name: String, val size: Long = 0)
+
+/** A file picked for the next message: a copy inside the app, under the name it had. */
+data class PendingFile(val file: File, val name: String, val size: Long, val mime: String)
+
+data class AssistantItem(
+    override val key: String,
+    val text: String,
+    val thinking: String = "",
+    val streaming: Boolean = false,
+    val pictures: List<File> = emptyList(),
+    val audio: List<File> = emptyList(),
+    val files: List<String> = emptyList(),
+    /** Videos Hermes made: shown by their first picture, played when tapped. */
+    val videos: List<File> = emptyList(),
+    /** Files Hermes made that the chat cannot show. They stay on the PC until the user saves one. */
+    val downloads: List<RemoteFile> = emptyList(),
+    /** Pages Hermes made, such as charts: shown inside the chat. */
+    val pages: List<File> = emptyList(),
+    val at: Long = System.currentTimeMillis(),
+    /** Time from the question to this text, in milliseconds. */
+    val took: Long? = null,
+) : Item
+
+data class ToolItem(
+    override val key: String,
+    val name: String,
+    val done: Boolean,
+    val at: Long = System.currentTimeMillis(),
+    /** How long the step ran, in milliseconds. */
+    val took: Long? = null,
+) : Item
+
+data class ApprovalItem(
+    override val key: String,
+    val promptId: String,
+    val generation: Long?,
+    val title: String,
+    val detail: String,
+    val choices: List<String> = listOf("once", "deny"),
+    val answer: String? = null,
+) : Item
+
+data class QuestionItem(
+    override val key: String,
+    val promptId: String,
+    val generation: Long?,
+    val question: String,
+    val choices: List<String> = emptyList(),
+    val answered: Boolean = false,
+) : Item
+
+/** A line from the app itself. A quiet one tells of something ordinary and is not shown as an error. */
+data class NoticeItem(override val key: String, val text: String, val quiet: Boolean = false) : Item
+
+/**
+ * The three kinds of chat. Hermes as it is; Hermes from a second, empty profile, with its tools
+ * but without its notes about the user and without learned skills; and the language model alone,
+ * with nothing of Hermes around it.
+ */
+enum class ChatKind { Hermes, Clean, Raw }
+
+/**
+ * One model Hermes can run a chat on. [provider] is Hermes's own name for the place the model
+ * runs at, and [providerName] is the name to show. [local] says whether that place is the PC or
+ * the network at home; it is null when the app cannot tell.
+ */
+data class ModelChoice(val model: String, val provider: String, val providerName: String, val local: Boolean?)
+
+/** Whether a web address points at the PC itself or at the network at home. */
+private fun localAddress(url: String): Boolean {
+    val host = runCatching { java.net.URI(url.trim()).host }.getOrNull()?.lowercase()?.trim('[', ']') ?: return false
+    if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host == "::1") return true
+    val parts = host.split('.')
+    val n = parts.mapNotNull { it.toIntOrNull() }
+    if (parts.size != 4 || n.size != 4) return false
+    return n[0] == 127 || n[0] == 10 || (n[0] == 192 && n[1] == 168) || (n[0] == 172 && n[1] in 16..31) || (n[0] == 169 && n[1] == 254)
+}
+
+data class SessionRow(
+    val id: String,
+    val title: String,
+    val preview: String,
+    val lastActive: Double,
+    val messages: Int,
+    val running: Boolean,
+    val kind: ChatKind = ChatKind.Hermes,
+)
+
+private val MEDIA_LINE = Regex("(?m)^[ \\t>*-]*MEDIA:\\s*(\\S.*?)\\s*$")
+// Hermes desktop shows a page next to the chat for a line like ::preview{file="C:\\charts\\prices.html"}.
+// That is how Hermes hands over a chart: a small page that draws it.
+private val PREVIEW_LINE = Regex("(?m)^[ \\t>*-]*::preview\\{[^}\\n]*?file\\s*=\\s*\"([^\"\\n]+)\"[^}\\n]*\\}\\s*$")
+
+// A picture written into the text on a line of its own: ![what it shows](where it is)
+private val IMAGE_LINE = Regex("(?m)^[ \\t>*-]*!\\[[^\\]\\n]*\\]\\(\\s*<?([^)\\s>]+)>?[^)\\n]*\\)\\s*$")
+private val PICTURE = Regex("(?i)\\.(png|jpe?g|webp|gif|bmp)$")
+private val PAGE = Regex("(?i)\\.(html?|svg)$")
+private val VIDEO = Regex("(?i)\\.(mp4|m4v|webm|mkv|mov|3gp)$")
+private val AUDIO = Regex("(?i)\\.(mp3|ogg|opus|wav|m4a|aac|flac)$")
+
+// Hermes stores a sent picture inside the message text, as a description and a path in square brackets.
+private val SENT_PICTURE =
+    Regex("(?s)\\[The user sent an image~.*?\\]\\s*\\[If you need a closer look, use vision_analyze with image_url: (.+?) ~\\]\\s*")
+
+// Hermes keeps a sent file inside the message too: a line "@file:<where>" before the user's
+// words, and after them, under a heading, what it read from the file.
+private val SENT_FILE = Regex("^@file:(?:`([^`\\n]+)`|\"([^\"\\n]+)\"|'([^'\\n]+)'|(\\S+))[ \\t]*(?:\\n|$)")
+private const val ATTACHED_CONTEXT = "--- Attached Context ---"
+
+/** Splits a stored user message into what the user wrote and the names of the files sent with it. */
+fun splitSentFiles(content: String): Pair<String, List<String>> {
+    var text = content.trimStart()
+    val names = ArrayList<String>()
+    while (true) {
+        val m = SENT_FILE.find(text) ?: break
+        val where = m.groupValues.drop(1).first { it.isNotEmpty() }
+        names += where.substringAfterLast('/').substringAfterLast('\\')
+        text = text.substring(m.range.last + 1).trimStart()
+    }
+    if (names.isNotEmpty()) {
+        val cut = text.indexOf(ATTACHED_CONTEXT)
+        if (cut >= 0) text = text.substring(0, cut)
+    }
+    return text.trim() to names
+}
+
+/** Splits a stored user message into what the user wrote and the PC paths of the pictures sent with it. */
+fun splitSentPictures(content: String): Pair<String, List<String>> {
+    val paths = SENT_PICTURE.findAll(content).map { it.groupValues[1].trim() }.toList()
+    return SENT_PICTURE.replace(content, "").trim() to paths
+}
+
+/**
+ * The throwaway message sent to a new chat when a conversation starts, and removed again.
+ * It must not ask for anything that would spoil later answers if it ever stayed in the chat:
+ * an earlier wording, "reply with a single word", once stayed, and Hermes then answered real
+ * questions with one word.
+ */
+const val WARM_UP = "Hello! This is only a microphone check. Just say hi."
+
+/**
+ * A chat title or preview as people should see it. Hermes builds these from the stored message,
+ * so a chat that began with a photo would otherwise be named after the bracketed description.
+ */
+fun cleanTitle(raw: String): String {
+    val (rest, pictures) = splitSentPictures(raw)
+    val (text, files) = splitSentFiles(rest)
+    return when {
+        // A name cut off in the middle of the place where the file lies says nothing.
+        text.isEmpty() && files.isNotEmpty() -> files.first().takeUnless { it.endsWith("...") || it.endsWith("…") } ?: tr("File")
+        text.startsWith(WARM_UP) -> "" // the throwaway message that readies a new chat is never a title
+        text.startsWith("[The user sent an image~") -> tr("Photo") // cut off before the user's own words
+        text.isEmpty() && pictures.isNotEmpty() -> tr("Photo")
+        else -> text
+    }
+}
+
+/** Text of a reply without the lines that only carry a file path. */
+fun withoutMediaLines(text: String): String =
+    IMAGE_LINE.replace(PREVIEW_LINE.replace(MEDIA_LINE.replace(text, ""), ""), "").replace(Regex("\\n{3,}"), "\n\n").trim()
+
+/** Every file an answer points at, in the order of the text: paths on the PC, and web addresses of pictures. */
+fun mediaPaths(text: String): List<String> =
+    listOf(MEDIA_LINE, PREVIEW_LINE, IMAGE_LINE)
+        .flatMap { line -> line.findAll(text).map { it.range.first to it.groupValues[1].trim('`', '"', '\'', ' ') } }
+        .sortedBy { it.first }.map { it.second }.filter { it.isNotEmpty() }.distinct()
+
+class AppModel(app: Application) : AndroidViewModel(app) {
+    private val ctx: Context get() = getApplication()
+    private val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    var pairing by mutableStateOf(PairingInfo(false, "", "", "", ""))
+        private set
+    var pairBusy by mutableStateOf(false)
+        private set
+    var pairError by mutableStateOf<String?>(null)
+
+    val items = mutableStateListOf<Item>()
+    var sessionId by mutableStateOf<String?>(null)
+        private set
+    var title by mutableStateOf("")
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    var loading by mutableStateOf(false)
+        private set
+
+    var sessions by mutableStateOf<List<SessionRow>>(emptyList())
+        private set
+    var sessionsLoading by mutableStateOf(false)
+        private set
+    var sessionsError by mutableStateOf<String?>(null)
+        private set
+
+    val pendingImages = mutableStateListOf<File>()
+
+    /** Files picked for the next message that are not pictures. */
+    val pendingFiles = mutableStateListOf<PendingFile>()
+    var recording by mutableStateOf(false)
+        private set
+    var transcribing by mutableStateOf(false)
+        private set
+    var speakingKey by mutableStateOf<String?>(null)
+        private set
+    var message by mutableStateOf<String?>(null) // one-line note shown briefly at the bottom
+
+    var speakReplies by mutableStateOf(prefs.getBoolean("speak_replies", false))
+        private set
+    var autoApprove by mutableStateOf(prefs.getBoolean("auto_approve", false))
+        private set
+    var showTimes by mutableStateOf(prefs.getBoolean("timestamps", false))
+        private set
+
+    /**
+     * How hard Hermes thinks in this chat: "" for the level set in Hermes itself, or one of
+     * none, low, medium, high. The last choice is remembered and used for new chats.
+     */
+    var thinking by mutableStateOf(prefs.getString("thinking", "") ?: "")
+        private set
+
+    /** When the question being answered was sent. Zero when Hermes is idle. */
+    var turnStarted by mutableStateOf(0L)
+    private var askedAt = 0L // when the last spoken question was sent
+    private var soundSince = 0L // when the sound began that the words now arriving were made from
+        private set
+
+    // ---- hands-free conversation ----
+
+    /** What the conversation is doing right now. */
+    enum class Talk { Listening, Hearing, Thinking, Speaking }
+
+    var talkOn by mutableStateOf(false)
+        private set
+    var talkPhase by mutableStateOf(Talk.Listening)
+        private set
+
+    /** The words of the current turn, as far as they have been understood. */
+    var talkHeard by mutableStateOf("")
+        private set
+
+    /** Loudness of the microphone, 0 to 1. */
+    var talkLevel by mutableStateOf(0f)
+        private set
+
+    /** Whether speaking interrupts Hermes right now. False on the loudspeaker, where a tap does it. */
+    var talkByVoice by mutableStateOf(false)
+        private set
+
+    var handsFree by mutableStateOf(prefs.getBoolean("hands_free", true))
+        private set
+    var voiceInterrupt by mutableStateOf(prefs.getBoolean("voice_interrupt", true))
+        private set
+
+    /** Whether conversations use a Bluetooth hands-free connection, such as a car's, when there is one. */
+    var btHandsFree by mutableStateOf(prefs.getBoolean("bt_hands_free", true))
+        private set
+
+    fun changeBtHandsFree(on: Boolean) {
+        btHandsFree = on
+        prefs.edit().putBoolean("bt_hands_free", on).apply()
+    }
+
+    /** How long a pause must be before Hermes answers, in milliseconds. */
+    var turnGap by mutableStateOf(prefs.getInt("turn_gap", 1100))
+        private set
+
+    private val audio = VoiceAudio(app).also { a ->
+        a.languageHint = { speechLanguage.ifEmpty { Lang.code } }
+        a.onPhoneVoices = { can -> phoneVoices = can }
+        // Over Bluetooth hands-free the car removes the echo, whatever was found out about the phone itself.
+        a.closeMicWhilePhoneSpeaks = { talkOn && !((a.callMode || prefs.getBoolean("echo_clean", false)) && voiceInterrupt) }
+        a.wantHandsFree = { btHandsFree }
+        a.onUnspeakable = {
+            // Said once per answer, not once per sentence.
+            viewModelScope.launch {
+                if (!unspeakableTold) {
+                    unspeakableTold = true
+                    message = tr("No voice can read this answer aloud: the voice of Hermes does not read this language, and this phone has no voice for it either. Choose another voice in Settings.")
+                }
+            }
+        }
+    }
+    private var unspeakableTold = false
+
+    /** The languages the phone's own voice speaks; null until the phone has said. */
+    @Volatile
+    private var phoneVoices: List<String>? = null
+
+    /** Answers are spoken by the phone's own voice instead of Hermes's. */
+    var speakOnPhone by mutableStateOf(prefs.getBoolean("speak_on_phone", false))
+
+    fun changeSpeakOnPhone(on: Boolean) {
+        speakOnPhone = on
+        prefs.edit().putBoolean("speak_on_phone", on).apply()
+        Link.speakMode(speakOnPhone, onlineVoice)
+    }
+
+    /**
+     * The user allowed a voice from the internet. Off until they turn it on: Hermes speaks through
+     * a service on the internet unless it was set up otherwise, and no text is sent there unasked.
+     */
+    var onlineVoice by mutableStateOf(prefs.getBoolean("online_voice", false))
+
+    fun changeOnlineVoice(on: Boolean) {
+        onlineVoice = on
+        prefs.edit().putBoolean("online_voice", on).apply()
+        Link.speakMode(speakOnPhone, onlineVoice)
+    }
+
+    /** The voice made on the PC: null until the PC has said, then whether it is on and what it reads. */
+    var pcVoice by mutableStateOf<Pair<Boolean, List<String>>?>(null)
+    private var streaming = false // the answer in progress is being spoken as it arrives
+    private var streamHeard = false // the live speech channel produced sound for it
+
+    /** A finished answer that the live speech channel has not spoken yet, and may still fail to speak. */
+    private var unheard: AssistantItem? = null
+
+    /** The live channel gave up on the answer: read it the plain way, once. */
+    private fun readUnheard() {
+        val item = unheard ?: return
+        unheard = null
+        if (!streamHeard && !busy && !audio.isPlaying) {
+            vlog("live speech gave no sound: reading the answer the plain way")
+            speak(item)
+        }
+    }
+    private var filter = SpeechFilter()
+    // Speech was noticed while Hermes talks. The talking is held until it is clear whether a person
+    // really cut in, or the microphone only caught the phone's own voice.
+    private var deciding = false
+
+    /** The turn being heard began by cutting Hermes off in mid-speech. */
+    private var cutIn = false
+
+    /** When the speech was last held to listen. */
+    private var heldAt = 0L
+
+    /** How many level reports in a row were loud while the speech was held. */
+    private var heldLoud = 0
+
+    /**
+     * How many times in a row the answer was held for a sound that turned out to have no words in
+     * it: a cough, the phone being moved, a television. After two, the answer is not held for
+     * sounds any more; only words stop it. Words from the user set it back to zero.
+     */
+    private var wordlessHolds = 0
+
+    // ---- waking the model ----
+    //
+    // The model server on the PC puts the model away after a while, and loading it again takes
+    // most of a minute. The app asks for it as soon as it is opened, so that it is usually there
+    // by the time the first question has been spoken. If it is not, the phone says so, instead
+    // of leaving the user with a long silence.
+
+    /** A request to load the model is on its way and has not been answered. */
+    var modelWaking by mutableStateOf(false)
+        private set
+
+    /** When that request was sent, by the clock on the wall: the screen shows how long it has been. */
+    var wakeStartedAt by mutableStateOf(0L)
+        private set
+    private var wakeAsked = 0L
+    private var wakeTold = false
+
+    /** Asks the PC to load the model, unless it was asked a moment ago. */
+    fun wakeModel() {
+        val now = SystemClock.elapsedRealtime()
+        if (!pairing.paired || !Link.state.value.online || modelWaking || (wakeAsked != 0L && now - wakeAsked < 45_000)) return
+        if (shownModel?.local == false) return // the chat on screen runs elsewhere: the model on the PC is not needed
+        wakeAsked = now
+        Link.wake()
+    }
+
+    private fun onWake(e: JSONObject) {
+        when (e.str("e")) {
+            "start" -> {
+                modelWaking = true
+                wakeTold = false
+                wakeAsked = SystemClock.elapsedRealtime()
+                wakeStartedAt = System.currentTimeMillis()
+            }
+            "done" -> {
+                modelWaking = false
+                vlog("the model answered the wake-up: ready=${e.optBoolean("ready")} after ${e.optLong("ms")} ms" +
+                    (e.str("error").takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: ""))
+            }
+        }
+    }
+
+    /** Called when a spoken question is sent. If the model is still being loaded, the user is told. */
+    private fun tellIfModelLoads() {
+        if (!modelWaking || wakeTold || SystemClock.elapsedRealtime() - wakeAsked < 2500) return
+        wakeTold = true
+        audio.announce(tr("One moment. The model is loading."))
+    }
+
+    // ---- an answer that was interrupted ----
+    //
+    // Hermes writes an answer in seconds and the voice needs minutes to say it, so when the user
+    // interrupts, Hermes has no idea how far the voice had got. The app does. It keeps what was
+    // not said yet: "go on" then reads on from that very word, without asking Hermes again, and
+    // anything else the user says reaches Hermes with a note of the last words that were heard.
+
+    // ---- the kind of chat ----
+
+    /** What the chat on screen is. */
+    var chatKind by mutableStateOf(ChatKind.Hermes)
+        private set
+
+    private var rawRuns = 0
+    private var rawRun: String? = null // the answer the model is writing now, by the name it was asked under
+
+    /**
+     * A request to Hermes about the chat on screen. A clean chat lives in the second profile on
+     * the PC, and Hermes has to be told so with every request, or it looks for the chat in the
+     * main profile and the request waits for nothing.
+     */
+    private suspend fun hermes(method: String, params: JSONObject, timeoutSeconds: Int = 60): JSONObject =
+        Link.call(method, if (chatKind == ChatKind.Clean && !params.has("profile")) params.put("profile", CLEAN_PROFILE) else params, timeoutSeconds)
+
+    // ---- the model a chat runs on ----
+    //
+    // Hermes can run each chat on a model of its own: one on the PC, or one of a service on the
+    // internet. A new chat runs on the model set in Hermes, unless another is picked here first.
+    // A chat that has begun keeps its model. A model outside the PC is offered, and used, only
+    // after the user has allowed that in the settings.
+
+    /** Whether a chat may run on a model outside the PC. */
+    var cloudModels by mutableStateOf(prefs.getBoolean("cloud_models", false))
+        private set
+
+    fun changeCloudModels(on: Boolean) {
+        cloudModels = on
+        prefs.edit().putBoolean("cloud_models", on).apply()
+        if (!on && pickedModel?.local != true) pickedModel = null
+        if (on && sessionId == null) pickedModel = rememberedPick(cleanChat)
+    }
+
+    /** What Hermes offers: every model, and the one it uses when none is named. */
+    class ModelList(val all: List<ModelChoice>, val standard: ModelChoice?)
+
+    // Kept apart for Hermes's two profiles: false is the main one, true the clean one.
+    private var modelLists by mutableStateOf(mapOf(false to storedModels("models_main"), true to storedModels("models_clean")))
+    var modelsLoading by mutableStateOf(false)
+        private set
+    var modelsError by mutableStateOf<String?>(null)
+        private set
+    private val modelsAsked = HashMap<Boolean, Long>()
+
+    /** The model picked for the new chat on screen, or null for the one set in Hermes. */
+    var pickedModel by mutableStateOf(rememberedPick(false))
+        private set
+
+    /** The model and its place, as Hermes named them when the chat on screen was begun or opened. */
+    private var chatModelIs by mutableStateOf<Pair<String, String>?>(null)
+
+    /** The question whether models outside the PC may be used is on screen. */
+    var cloudAsk by mutableStateOf(false)
+
+    private val cleanChat get() = chatKind == ChatKind.Clean
+
+    /** The models Hermes offers for the kind of chat on screen. */
+    val modelList: ModelList get() = modelLists[cleanChat] ?: ModelList(emptyList(), null)
+
+    /** The model the chat on screen runs on, or the one a new chat will begin with. Null when it is not known. */
+    val shownModel: ModelChoice?
+        get() = when {
+            chatKind == ChatKind.Raw -> null
+            sessionId != null -> chatModelIs?.let { (m, p) ->
+                modelList.all.firstOrNull { it.model == m && it.provider == p }
+                    ?: modelList.all.firstOrNull { it.provider == p }?.let { ModelChoice(m, p, it.providerName, it.local) }
+                    ?: ModelChoice(m, p, p, null)
+            }
+            else -> pickedModel ?: modelList.standard
+        }
+
+    /** A model can be picked as long as the chat has not begun. */
+    val modelOpen: Boolean get() = chatKind != ChatKind.Raw && sessionId == null
+
+    /**
+     * Whether the chat on screen may take a message. It may not when it runs on a model outside
+     * the PC and that was not allowed: then the user is asked, and nothing is sent.
+     */
+    fun maySend(): Boolean {
+        if (cloudModels || shownModel?.local != false) return true
+        cloudAsk = true
+        return false
+    }
+
+    private fun storedModels(key: String): ModelList =
+        runCatching { readModels(JSONObject(prefs.getString(key, "{}") ?: "{}")) }.getOrDefault(ModelList(emptyList(), null))
+
+    /** What is kept of Hermes's answer to "model.options": the names. The usage figures some services add are dropped. */
+    private fun keepModels(r: JSONObject): JSONObject {
+        val providers = JSONArray()
+        val from = r.optJSONArray("providers") ?: JSONArray()
+        for (i in 0 until from.length()) {
+            val p = from.optJSONObject(i) ?: continue
+            if (p.has("authenticated") && !p.optBoolean("authenticated")) continue
+            providers.put(
+                JSONObject().put("slug", p.str("slug")).put("name", p.str("name")).put("api_url", p.str("api_url"))
+                    .put("is_current", p.optBoolean("is_current")).put("models", p.optJSONArray("models") ?: JSONArray()),
+            )
+        }
+        return JSONObject().put("model", r.str("model")).put("provider", r.str("provider")).put("providers", providers)
+    }
+
+    private fun readModels(r: JSONObject): ModelList {
+        val all = ArrayList<ModelChoice>()
+        var standard: ModelChoice? = null
+        val named = r.str("model")
+        val providers = r.optJSONArray("providers") ?: JSONArray()
+        for (i in 0 until providers.length()) {
+            val p = providers.optJSONObject(i) ?: continue
+            val slug = p.str("slug")
+            if (slug.isEmpty()) continue
+            val local = localAddress(p.str("api_url"))
+            val models = p.optJSONArray("models") ?: continue
+            for (k in 0 until models.length()) {
+                val m = models.optString(k)
+                if (m.isEmpty()) continue
+                val one = ModelChoice(m, slug, p.str("name").ifEmpty { slug }, local)
+                all += one
+                if (m == named && (slug == r.str("provider") || p.optBoolean("is_current"))) standard = one
+            }
+        }
+        if (standard == null && named.isNotEmpty()) standard = ModelChoice(named, r.str("provider"), r.str("provider"), null)
+        return ModelList(all, standard)
+    }
+
+    /** Asks Hermes which models it offers. The answer is kept, so that the next start of the app knows it at once. */
+    fun loadModels(force: Boolean = false) {
+        if (chatKind == ChatKind.Raw || !pairing.paired || !Link.state.value.online) return
+        val clean = cleanChat
+        val now = SystemClock.elapsedRealtime()
+        if (modelsLoading || (!force && now - (modelsAsked[clean] ?: -600_000L) < 120_000)) return
+        modelsAsked[clean] = now
+        modelsLoading = true
+        viewModelScope.launch {
+            try {
+                val ask = JSONObject().put("explicit_only", true)
+                if (clean) ask.put("profile", CLEAN_PROFILE)
+                val kept = keepModels(Link.call("model.options", ask, 60))
+                prefs.edit().putString(if (clean) "models_clean" else "models_main", kept.toString()).apply()
+                modelLists = modelLists + (clean to readModels(kept))
+                modelsError = null
+                // A model picked earlier that Hermes no longer offers is not used.
+                if (cleanChat == clean && sessionId == null) pickedModel = rememberedPick(clean)
+            } catch (e: Exception) {
+                modelsError = e.message
+                modelsAsked.remove(clean)
+            }
+            modelsLoading = false
+        }
+    }
+
+    private fun pickKey(clean: Boolean) = if (clean) "model_pick_clean" else "model_pick_main"
+
+    /** The model remembered for new chats of one kind, if Hermes still offers it and it may be used. */
+    private fun rememberedPick(clean: Boolean): ModelChoice? {
+        val j = runCatching { JSONObject(prefs.getString(pickKey(clean), "") ?: "") }.getOrNull() ?: return null
+        val found = modelLists[clean]?.all.orEmpty().firstOrNull { it.model == j.str("model") && it.provider == j.str("provider") } ?: return null
+        return if (found.local == true || cloudModels) found else null
+    }
+
+    /** Picks the model of the new chat on screen and of the chats of its kind begun later. Null: the one set in Hermes. */
+    fun pickModel(choice: ModelChoice?) {
+        if (!modelOpen) return
+        if (choice != null && choice.local != true && !cloudModels) {
+            cloudAsk = true
+            return
+        }
+        pickedModel = choice
+        val key = pickKey(cleanChat)
+        if (choice == null) prefs.edit().remove(key).apply()
+        else prefs.edit().putString(key, JSONObject().put("model", choice.model).put("provider", choice.provider).toString()).apply()
+        if (shownModel?.local != false) wakeModel()
+    }
+
+    private fun noteChatModel(info: JSONObject?) {
+        val m = info?.str("model").orEmpty()
+        chatModelIs = if (m.isEmpty()) null else m to info?.str("provider").orEmpty()
+    }
+
+    private fun rawFolder() = File(ctx.filesDir, "rawchats").apply { mkdirs() }
+
+    /**
+     * A chat with the model alone lives on the phone and nowhere else: Hermes never sees it. It is
+     * written down after every message, so that it is there again when the app is opened.
+     */
+    private fun saveRaw() {
+        val sid = sessionId ?: return
+        if (!sid.startsWith("raw-")) return
+        if (temporary) return // a temporary chat is never written down
+        val list = JSONArray()
+        for (it in items) {
+            when (it) {
+                is UserItem -> if (it.text.isNotBlank()) list.put(JSONObject().put("role", "user").put("text", it.text).put("at", it.at).put("voice", it.voice))
+                is AssistantItem -> if (!it.streaming && it.text.isNotBlank()) {
+                    list.put(JSONObject().put("role", "assistant").put("text", it.text).put("thinking", it.thinking).put("at", it.at))
+                }
+                else -> {}
+            }
+        }
+        runCatching {
+            File(rawFolder(), "$sid.json").writeText(
+                JSONObject().put("id", sid).put("title", title).put("updated", System.currentTimeMillis()).put("messages", list).toString(),
+            )
+        }
+    }
+
+    private fun loadRaw(id: String) {
+        val j = runCatching { JSONObject(File(rawFolder(), "$id.json").readText()) }.getOrNull()
+        items.clear()
+        if (j == null) {
+            items += NoticeItem(key(), tr("Could not open this chat: %s", id))
+        } else {
+            val list = j.optJSONArray("messages") ?: JSONArray()
+            for (k in 0 until list.length()) {
+                val m = list.optJSONObject(k) ?: continue
+                if (m.str("role") == "user") {
+                    items += UserItem(key(), m.str("text"), voice = m.optBoolean("voice"), at = m.optLong("at"))
+                } else {
+                    items += AssistantItem(key(), m.str("text"), m.str("thinking"), at = m.optLong("at"))
+                }
+            }
+            title = j.str("title")
+        }
+        sessionId = id
+        generation = null
+        revision = null
+        busy = false
+        loading = false
+    }
+
+    private fun rawRows(): List<SessionRow> = rawFolder().listFiles { f -> f.name.endsWith(".json") }.orEmpty().mapNotNull { f ->
+        runCatching {
+            val j = JSONObject(f.readText())
+            val list = j.optJSONArray("messages") ?: JSONArray()
+            val first = (0 until list.length()).mapNotNull { list.optJSONObject(it) }.firstOrNull { it.str("role") == "user" }?.str("text").orEmpty()
+            SessionRow(j.str("id"), cleanTitle(j.str("title")), cleanTitle(first), j.optLong("updated") / 1000.0, list.length(), false, ChatKind.Raw)
+        }.getOrNull()
+    }.filter { it.id.isNotEmpty() }
+
+    /** Sends the conversation so far to the model alone. [note] is put in front of the newest message, unseen. */
+    private fun sendRaw(sid: String, note: String?) {
+        val messages = JSONArray()
+        val newest = items.indexOfLast { it is UserItem }
+        for ((k, it) in items.withIndex()) {
+            when (it) {
+                is UserItem -> if (it.text.isNotBlank()) {
+                    messages.put(JSONObject().put("role", "user").put("content", if (k == newest && note != null) "$note\n\n${it.text}" else it.text))
+                }
+                is AssistantItem -> if (!it.streaming && it.text.isNotBlank()) messages.put(JSONObject().put("role", "assistant").put("content", it.text))
+                else -> {}
+            }
+        }
+        val run = "raw" + (++rawRuns)
+        rawRun = run
+        Link.rawChat(sid, run, thinking, messages)
+        saveRaw()
+    }
+
+    /** Everything handed to the voice for the present answer, in order. */
+    private val spokenSource = StringBuilder()
+
+    /** What of the interrupted answer was not said yet. */
+    private var unheardRest = ""
+
+    /** The last words of the interrupted answer that were said. */
+    private var heardTail = ""
+
+    private fun speakFeed(text: String) {
+        spokenSource.append(text)
+        Link.speakText(text)
+    }
+
+    /** Called just before the voice is stopped by the user. */
+    private fun rememberUnheard() {
+        if (!audio.isPlaying) return
+        val heard = audio.spokenSoFar()
+        val source = spokenSource.toString()
+        // Find the same place in what was handed to the voice. Pieces come back with their spaces
+        // tidied, so letters are counted, not places.
+        var letters = heard.count { !it.isWhitespace() }
+        var at = 0
+        while (at < source.length && letters > 0) {
+            if (!source[at].isWhitespace()) letters--
+            at++
+        }
+        unheardRest = source.substring(at).trim()
+        heardTail = heard.takeLast(140).substringAfter(' ').trim()
+        vlog("the answer was interrupted: " + heard.length + " letters had been said, " + unheardRest.length + " not yet")
+        if (Diag.on) Diag.log("last words said: " + heardTail)
+    }
+
+    private fun forgetUnheard() {
+        unheardRest = ""
+        heardTail = ""
+    }
+
+    /** "Continue", "продолжай", "дальше": the user wants the interrupted answer to go on. */
+    private fun asksToGoOn(heard: String): Boolean {
+        val said = spacedWords(heard.lowercase().map { if (it.isLetter() || it == ' ') it else ' ' }.joinToString(""))
+        if (said.isEmpty() || said.size > 6) return false
+        val plain = said.joinToString(" ")
+        return said.any { w -> w in GO_ON_WORDS || GO_ON_STEMS.any { w.startsWith(it) } } || GO_ON_PHRASES.any { plain.contains(it) } ||
+            heard.contains("继续") || heard.contains("接着")
+    }
+
+    /** Reads the rest of the interrupted answer, from the word the voice had got to. */
+    private fun readOn() {
+        val rest = unheardRest
+        if (Diag.on) Diag.log("reading on from: " + rest.take(120))
+        forgetUnheard()
+        streaming = false
+        streamHeard = false
+        unheard = null
+        filter = SpeechFilter()
+        unspeakableTold = false
+        phoneVoices?.let { Link.phoneVoices(it) }
+        Link.speakMode(speakOnPhone, onlineVoice)
+        spokenSource.setLength(0)
+        Link.speakStart()
+        speakFeed(rest)
+        Link.speakDone()
+        talkPhase = Talk.Thinking // until the first sound
+    }
+
+    /** What Hermes is told about an interruption, in front of the user's next words. Not shown in the chat. */
+    private fun interruptionNote(): String? {
+        if (unheardRest.isBlank() || heardTail.isBlank()) return null
+        return VOICE_NOTE + " your previous answer was being read aloud and the user interrupted it. They heard it only up to: \"…" +
+            heardTail.replace(']', ')').replace('"', '\'') + "\". They did not hear what came after that.]"
+    }
+    private val soundsIgnored get() = wordlessHolds >= 2
+
+    /** A car's hands-free connection, or a place where sounds without words keep interrupting. */
+    private val noisyPlace get() = audio.callMode || soundsIgnored
+
+    /** Whether a short phrase is one people say to make somebody stop talking. */
+    private fun asksToStop(heard: String): Boolean {
+        val said = spacedWords(heard.lowercase().map { if (it.isLetter() || it == ' ') it else ' ' }.joinToString(""))
+        return said.any { w -> w in STOP_WORDS || STOP_STEMS.any { w.startsWith(it) } } || heard.any { it in "停够谢" }
+    }
+    private var saidText = "" // what Hermes last said aloud
+    private var saidUntil = 0L // when it finished saying it
+    private var carry = "" // words of a turn that was cut short, to be joined with what follows
+    private var lastSpoken = ""
+
+    // Taking a message back. When the speaker carries on before Hermes has said a word, the message
+    // just sent was only half a thought: it is cancelled, and its bubble is rewritten with the rest.
+    private var sendCount = 0
+    private var takenBackUpTo = 0
+    private var lastAdmission: Pair<Int, String>? = null // which send, and Hermes's ID for it
+    private var lastUserKey: String? = null
+    private var mergeKey: String? = null
+    private val cancelled = HashSet<String>()
+
+    private var undoing: kotlinx.coroutines.Job? = null
+
+    /**
+     * Takes a sent message out of the chat as if it had never been said. Hermes is told to drop it,
+     * and the message, together with the note Hermes writes for a dropped message, is removed from
+     * the chat's history. Otherwise the model would later read a half sentence and a failure note.
+     */
+    /**
+     * Removes the newest message of the user from the chat, together with the answer to it, if that
+     * message is [text]. Returns true when it is gone.
+     *
+     * Hermes refuses while it is still busy with the message, and when the chat changed since it
+     * was last looked at, for example because the thinking level was set in the same moment. So
+     * this looks, tries, and looks again until the message is really gone.
+     */
+    private suspend fun removeNewest(sid: String, text: String): Boolean {
+        for (attempt in 0 until 10) {
+            val r = runCatching { hermes("session.resume", JSONObject().put("session_id", sid), 60) }.getOrNull() ?: return false
+            if (r.optBoolean("running")) {
+                kotlinx.coroutines.delay(300)
+                continue
+            }
+            val messages = r.optJSONArray("messages") ?: return true
+            var row = 0L
+            for (i in messages.length() - 1 downTo 0) {
+                val m = messages.optJSONObject(i) ?: continue
+                if (m.str("role") == "user") {
+                    if (isSummary(contentText(m.opt("content")))) continue // Hermes's own summary, not a message of the user
+                    if (splitSentFiles(withoutVoiceNote(contentText(m.opt("content")))).first == text.trim()) row = m.optLong("row_id")
+                    break // only the newest message of the user is ever taken back
+                }
+            }
+            if (row <= 0) return true
+            val out = runCatching {
+                hermes(
+                    "session.mutate",
+                    JSONObject().put("session_id", sid).put("request_id", UUID.randomUUID().toString())
+                        .put("expected_revision", r.optLong("revision")).put("expected_generation", r.optLong("execution_generation"))
+                        .put("operation", "rewind").put("payload", JSONObject().put("target_message_id", row)),
+                    30,
+                )
+            }.getOrNull()
+            if (out == null) {
+                kotlinx.coroutines.delay(250)
+                continue
+            }
+            if (sid == sessionId) {
+                if (!out.isNull("revision")) revision = out.optLong("revision")
+                if (!out.isNull("execution_generation")) generation = out.optLong("execution_generation")
+            }
+            // and look once more: only a chat without the message counts
+        }
+        return false
+    }
+
+    private fun numberAfter(text: String, key: String): Long? {
+        val i = text.indexOf("\"" + key + "\"")
+        if (i < 0) return null
+        return text.substring(i + key.length + 2).dropWhile { !it.isDigit() }.takeWhile { it.isDigit() }.toLongOrNull()
+    }
+
+    /**
+     * Changes something about a chat, such as its name. Hermes accepts a change only from someone
+     * who knows the present state of the chat, and that state moves on while Hermes works. When it
+     * refuses, it says what the counts are now, and the change is tried again with those.
+     */
+    private suspend fun change(sid: String, operation: String, payload: JSONObject): JSONObject {
+        var last: Exception? = null
+        for (attempt in 0 until 5) {
+            try {
+                val r = hermes(
+                    "session.mutate",
+                    JSONObject().put("session_id", sid).put("request_id", UUID.randomUUID().toString())
+                        .put("expected_revision", revision ?: 0L).put("expected_generation", generation ?: 0L)
+                        .put("operation", operation).put("payload", payload),
+                    30,
+                )
+                if (sessionId == sid) {
+                    if (!r.isNull("revision")) revision = r.optLong("revision")
+                    if (!r.isNull("execution_generation")) generation = r.optLong("execution_generation")
+                }
+                return r
+            } catch (e: LinkException) {
+                last = e
+                val text = e.message.orEmpty()
+                val rev = numberAfter(text, "revision")
+                val gen = numberAfter(text, "execution_generation")
+                if (rev == null || gen == null || sessionId != sid) throw e
+                revision = rev
+                generation = gen
+                kotlinx.coroutines.delay(150)
+            }
+        }
+        throw last ?: IllegalStateException("the chat keeps changing")
+    }
+
+    private fun undo(admission: String, text: String) {
+        cancelled += admission
+        val sid = sessionId ?: return
+        val earlier = undoing
+        undoing = viewModelScope.launch {
+            earlier?.join()
+            runCatching { hermes("prompt.cancel", JSONObject().put("session_id", sid).put("admission_id", admission), 30) }
+            removeNewest(sid, text)
+        }
+    }
+
+    // ---- getting a new chat ready before the first question ----
+
+    /** A new chat is being prepared: Hermes is reading its instructions for it. */
+    var warming by mutableStateOf(false)
+        private set
+
+    /** The chat that was readied with the throwaway message and still carries its name. */
+    private var warmedSession: String? = null
+    private var warmed: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
+    /**
+     * Before Hermes can answer in a new chat, the model has to read Hermes's long instructions,
+     * which takes several seconds. Here that reading is started the moment a conversation begins,
+     * while the user is still speaking: a throwaway message is sent, and then removed from the
+     * chat again. The first real question then gets its answer as fast as any later one.
+     */
+    /** Whether a new chat is readied before the first question. */
+    var prepareChats by mutableStateOf(prefs.getBoolean("prepare_chats", true))
+
+    fun changePrepareChats(on: Boolean) {
+        prepareChats = on
+        prefs.edit().putBoolean("prepare_chats", on).apply()
+    }
+
+    private fun warmUp() {
+        if (chatKind == ChatKind.Raw) return // the model alone has no instructions to read first
+        if (!prepareChats || sessionId != null || warming) return
+        warming = true
+        val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+        warmed = done
+        val earlier = undoing
+        undoing = viewModelScope.launch {
+            earlier?.join()
+            runCatching {
+                val sid = ensureSession()
+                val text = WARM_UP
+                warmedSession = sid
+                hermes("prompt.submit", JSONObject().put("session_id", sid).put("text", text).put("submission_id", UUID.randomUUID().toString()), 60)
+                kotlinx.coroutines.withTimeoutOrNull(90_000) { done.await() }
+                val gone = removeNewest(sid, text)
+                vlog("new chat warmed up, throwaway message removed: $gone")
+            }
+            warming = false
+        }
+    }
+
+    private fun takeBack() {
+        if (chatKind == ChatKind.Raw) {
+            // The model alone: stop the answer, forget what it had written, and let the question be asked again in full.
+            rawRun?.let { cancelled += it }
+            sessionId?.let { Link.rawStop(it) }
+            items.removeAll { it is AssistantItem && it.streaming }
+            mergeKey = lastUserKey
+            return
+        }
+        takenBackUpTo = sendCount
+        mergeKey = lastUserKey
+        lastAdmission?.let { (n, id) -> if (n == sendCount) undo(id, lastSpoken) }
+    }
+    private var thinkingBeforeTalk: String? = null
+
+    private var generation: Long? = null
+    private var revision: Long? = null // Hermes counts changes to a chat; a change request must name the current count
+    private var speakNext = false
+    private var counter = 0
+    private var recorder: MediaRecorder? = null
+    private var recordingFile: File? = null
+    private var recordingSince = 0L
+    private var player: MediaPlayer? = null
+    private var wasOnline = false
+
+    private fun key() = "i${counter++}"
+
+    /**
+     * Folder for pictures and audio that the chat keeps showing. It is not the system cache, because
+     * Android empties that without notice when the phone runs low on space. [prune] keeps it small.
+     */
+    private fun kept(name: String) = File(ctx.filesDir, name).apply { mkdirs() }
+
+    private fun prune() {
+        val monthAgo = System.currentTimeMillis() - 30L * 24 * 3600 * 1000
+        for (name in listOf("media", "outgoing")) {
+            var total = 0L
+            for (f in kept(name).listFiles().orEmpty().sortedByDescending { it.lastModified() }) {
+                total += f.length()
+                if (total > 200L * 1024 * 1024 || f.lastModified() < monthAgo) f.delete()
+            }
+        }
+    }
+
+    init {
+        pairing = try {
+            Background.init(app)
+        } catch (e: Throwable) {
+            pairError = tr("The link code could not start: %s", e.message)
+            PairingInfo(false, "", "", "", "")
+        }
+        viewModelScope.launch { Link.events.collect { onEvent(it) } }
+        viewModelScope.launch { Link.voice.collect { onVoice(it) } }
+        viewModelScope.launch {
+            Link.state.collect { s ->
+                if (s.online && !wasOnline) onOnline()
+                wasOnline = s.online
+            }
+        }
+        Background.uiSession = { sessionId }
+        // A chat that finished while this window was not the one watching it: bring its text up to date.
+        Background.onFinishedElsewhere = { sid -> if (sid == sessionId) viewModelScope.launch { resume(sid, quiet = true) } }
+        viewModelScope.launch(Dispatchers.IO) { runCatching { prune() } }
+    }
+
+    // ---- pairing ----
+
+    fun pair(code: String) {
+        if (pairBusy) return
+        pairBusy = true
+        pairError = null
+        viewModelScope.launch {
+            try {
+                pairing = Link.pair(code.trim(), "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                Link.start()
+            } catch (e: Exception) {
+                pairError = e.message ?: tr("Pairing failed")
+            }
+            pairBusy = false
+        }
+    }
+
+    fun unpair() {
+        viewModelScope.launch {
+            runCatching { Link.forget() }
+            pairing = runCatching { Link.info() }.getOrDefault(PairingInfo(false, "", "", "", ""))
+            newChat()
+            sessions = emptyList()
+        }
+    }
+
+    // ---- staying connected ----
+
+    /** Called when the app comes back to the screen. A phone that slept may hold a dead connection. */
+    fun onForeground() {
+        if (!pairing.paired) return
+        viewModelScope.launch {
+            val s = Link.state.value
+            if (s.state == "offline") {
+                runCatching { Link.reconnect() }
+            } else if (s.online) {
+                val alive = runCatching { Link.call("ping", JSONObject(), 5) }.isSuccess
+                if (!alive) runCatching { Link.reconnect() }
+            }
+            // The app is in front of its user: ask for the model now, so that it is loaded by the
+            // time the first question has been said. Right after a start the link may need a moment.
+            for (n in 0 until 40) {
+                if (Link.state.value.online) break
+                kotlinx.coroutines.delay(250)
+            }
+            wakeModel()
+        }
+    }
+
+    private fun onOnline() {
+        eraseTempChats()
+        loadModels()
+        // A new connection knows nothing about the chat that was open, so open it again.
+        val sid = sessionId ?: return
+        viewModelScope.launch { resume(sid, quiet = true) }
+    }
+
+    // ---- sessions ----
+
+    /**
+     * Counts every change of the chat on screen. A message is sent a moment after it was written or
+     * spoken, and by then the user may have opened another chat: the count tells that this happened.
+     */
+    private var chatEpoch = 0
+
+    /**
+     * Called whenever the chat on screen is left for another. Words that were waiting to be joined
+     * with what follows, the message that could still be taken back, and clips that could be asked
+     * for by voice all belong to the chat that is left, and are forgotten here.
+     */
+    private fun leaveChat() {
+        chatEpoch++
+        if (chatKind == ChatKind.Raw) sessionId?.let { Link.rawStop(it) } // nobody is waiting for that answer any more
+        carry = ""
+        lastSpoken = ""
+        talkHeard = ""
+        mergeKey = null
+        lastUserKey = null
+        lastAdmission = null
+        deciding = false
+        cutIn = false
+        wordlessHolds = 0
+        lastClips = emptyList()
+        clipsUnheard = false
+        forgetUnheard()
+        spokenSource.setLength(0)
+        if (talkOn) {
+            Link.speakStop()
+            stopTalkClips()
+            Link.listenLoud(false)
+            audio.muted = false
+            streaming = false
+            talkPhase = Talk.Listening
+        }
+    }
+
+    fun newChat(kind: ChatKind = ChatKind.Hermes, temporary: Boolean = false) {
+        stopSpeaking()
+        leaveChat()
+        // A temporary chat with Hermes runs in the profile without notes about the user: nothing
+        // Hermes knows goes into it, and nothing said in it becomes a note.
+        chatKind = if (temporary && kind == ChatKind.Hermes) ChatKind.Clean else kind
+        this.temporary = temporary
+        sessionId = null
+        chatModelIs = null
+        pickedModel = rememberedPick(cleanChat)
+        generation = null
+        revision = null
+        thinking = prefs.getString("thinking", "") ?: ""
+        title = ""
+        busy = false
+        items.clear()
+        pendingImages.clear()
+        dropPendingFiles()
+        eraseTempChats()
+        loadModels()
+    }
+
+    // ---- temporary chats ----
+
+    /** The chat on screen is temporary: it is in no list, and it is erased when it is left. */
+    var temporary by mutableStateOf(false)
+        private set
+
+    // The temporary chats begun on the PC and not erased yet, kept across a restart of the app:
+    // the chat's ID, where the files sent to it lie, and how often erasing was tried.
+    private fun tempChats(): JSONObject = runCatching { JSONObject(prefs.getString("temp_chats", "{}") ?: "{}") }.getOrDefault(JSONObject())
+
+    private fun saveTempChats(all: JSONObject) = prefs.edit().putString("temp_chats", all.toString()).apply()
+
+    private fun rememberTemp(sid: String, paths: List<String> = emptyList()) {
+        val all = tempChats()
+        val one = all.optJSONObject(sid) ?: JSONObject()
+        val list = one.optJSONArray("paths") ?: JSONArray()
+        paths.forEach { list.put(it) }
+        saveTempChats(all.put(sid, one.put("paths", list)))
+    }
+
+    private var erasing = false
+
+    /**
+     * Erases the temporary chats that were left: the chat on the PC, and the files sent to it.
+     * Hermes erases a chat but keeps its files, so the PC is asked to delete those. A chat that
+     * cannot be erased now, because the PC is out of reach, stays noted and is tried again at the
+     * next connection.
+     */
+    private fun eraseTempChats() {
+        if (erasing) return
+        val all = tempChats()
+        val left = all.keys().asSequence().filter { !(temporary && it == sessionId) }.toList()
+        if (left.isEmpty()) return
+        erasing = true
+        viewModelScope.launch {
+            for (sid in left) {
+                val one = all.optJSONObject(sid) ?: JSONObject()
+                val paths = one.optJSONArray("paths")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+                val gone = runCatching {
+                    // An answer still being written is stopped first: nobody waits for it.
+                    runCatching { Link.call("session.interrupt", JSONObject().put("session_id", sid).put("profile", CLEAN_PROFILE), 20) }
+                    mutateChat(sid, true, "delete", JSONObject())
+                    if (paths.isNotEmpty()) Link.forgetFiles(paths)
+                }.onFailure { vlog("a temporary chat was not erased: " + it.message.orEmpty().take(120)) }.isSuccess
+                val now = tempChats()
+                val tries = one.optInt("tries") + 1
+                // A chat Hermes no longer knows is refused every time: after a few tries it is given up.
+                if (gone || tries >= 5) now.remove(sid) else now.put(sid, (now.optJSONObject(sid) ?: one).put("tries", tries))
+                saveTempChats(now)
+                Background.done(sid)
+                Background.clear(sid)
+            }
+            erasing = false
+        }
+    }
+
+    /**
+     * Changes a chat on the PC as a whole: puts it away or erases it. Hermes changes a chat only
+     * for somebody who knows its present counts, and tells them when the chat is taken up. The
+     * messages are not needed for that.
+     */
+    private suspend fun mutateChat(id: String, clean: Boolean, operation: String, payload: JSONObject) {
+        fun ask(id: String) = JSONObject().put("session_id", id).also { if (clean) it.put("profile", CLEAN_PROFILE) }
+        val taken = Link.call("session.resume", ask(id).put("omit_messages", true), 180)
+        val live = taken.str("session_id").ifEmpty { id }
+        var rev = taken.optLong("revision")
+        var gen = taken.optLong("execution_generation")
+        var attempt = 0
+        while (true) {
+            try {
+                Link.call(
+                    "session.mutate",
+                    ask(live).put("request_id", UUID.randomUUID().toString())
+                        .put("expected_revision", rev).put("expected_generation", gen)
+                        .put("operation", operation).put("payload", payload),
+                    60,
+                )
+                break
+            } catch (e: LinkException) {
+                // The chat changed in between. Hermes says what the counts are now.
+                val r = numberAfter(e.message.orEmpty(), "revision")
+                val g = numberAfter(e.message.orEmpty(), "execution_generation")
+                if (r == null || g == null || ++attempt >= 4) throw e
+                rev = r
+                gen = g
+                kotlinx.coroutines.delay(150)
+            }
+        }
+    }
+
+    fun loadSessions() {
+        sessionsLoading = true
+        sessionsError = null
+        eraseTempChats()
+        val temp = tempChats().keys().asSequence().toSet()
+        viewModelScope.launch {
+            try {
+                // Hermes keeps two lists: chats that are open somewhere right now, and chats put away.
+                val open = runCatching { Link.call("session.list", JSONObject().put("limit", 100).put("picker", true)) }.getOrNull()
+                val stored = Link.call("session.list", JSONObject().put("scope", "stored").put("limit", 100).put("picker", true))
+                val rows = ArrayList<JSONObject>()
+                for (list in listOf(open?.optJSONArray("sessions"), stored.optJSONArray("sessions"))) {
+                    if (list != null) for (k in 0 until list.length()) list.optJSONObject(k)?.let { rows += it }
+                }
+                fun row(it: JSONObject, kind: ChatKind) = SessionRow(
+                    id = it.str("id").ifEmpty { it.str("session_id") },
+                    title = cleanTitle(it.str("title")),
+                    preview = cleanTitle(it.str("preview")),
+                    lastActive = it.optDouble("last_active_at", it.optDouble("started_at", 0.0)),
+                    messages = it.optInt("message_count"),
+                    running = it.optBoolean("running"),
+                    kind = kind,
+                )
+                // The chats of the clean profile are kept apart on the PC. A PC without that profile simply has none.
+                val clean = ArrayList<JSONObject>()
+                for (scope in listOf(null, "stored")) {
+                    val ask = JSONObject().put("limit", 100).put("picker", true).put("profile", CLEAN_PROFILE)
+                    if (scope != null) ask.put("scope", scope)
+                    runCatching { Link.call("session.list", ask) }.getOrNull()?.optJSONArray("sessions")?.let { list ->
+                        for (k in 0 until list.length()) list.optJSONObject(k)?.let { clean += it }
+                    }
+                }
+                val ours = rows.map { it.str("id").ifEmpty { it.str("session_id") } }.toSet()
+                sessions = (rows.map { row(it, ChatKind.Hermes) } + clean.map { row(it, ChatKind.Clean) }.filter { it.id !in ours } + rawRows())
+                    .filter { it.id.isNotEmpty() && it.id !in temp }.distinctBy { it.id }.sortedByDescending { it.lastActive }
+            } catch (e: Exception) {
+                sessionsError = e.message
+                rawRows().takeIf { it.isNotEmpty() }?.let { // the chats kept on the phone need no connection
+                    sessions = it.sortedByDescending { r -> r.lastActive }
+                    sessionsError = null
+                }
+            }
+            sessionsLoading = false
+        }
+    }
+
+    /**
+     * Takes a chat out of the list of earlier chats. A chat with the model alone lives on this
+     * phone and is deleted. A chat of Hermes is hidden, which Hermes on the PC can undo, or with
+     * [forGood] erased on the PC together with everything said in it.
+     */
+    fun removeChat(row: SessionRow, forGood: Boolean) {
+        viewModelScope.launch {
+            try {
+                if (row.kind == ChatKind.Raw) {
+                    File(rawFolder(), row.id + ".json").delete()
+                } else {
+                    mutateChat(
+                        row.id, row.kind == ChatKind.Clean, if (forGood) "delete" else "archive",
+                        if (forGood) JSONObject() else JSONObject().put("archived", true),
+                    )
+                }
+                Background.done(row.id)
+                Background.clear(row.id)
+                sessions = sessions.filter { it.id != row.id }
+                if (row.id == sessionId) newChat(row.kind) // the chat on screen is gone: a new one of its kind takes its place
+            } catch (e: Exception) {
+                android.widget.Toast.makeText(ctx, tr("The chat was not removed: %s", e.message), android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Counts requests to bring the chat screen to the front, for example from a notification. */
+    var chatRequests by mutableStateOf(0)
+        private set
+
+    /** Opens a chat by its ID, as a tapped notification asks for. */
+    fun openSessionById(id: String) {
+        chatRequests++
+        if (id == sessionId) {
+            Background.clear(id)
+            return
+        }
+        if (tempChats().has(id)) {
+            message = tr("That temporary chat is gone.")
+            return
+        }
+        stopSpeaking()
+        leaveChat()
+        chatKind = if (id.startsWith("raw-")) ChatKind.Raw else ChatKind.Hermes
+        temporary = false
+        items.clear()
+        pendingImages.clear()
+        dropPendingFiles()
+        eraseTempChats()
+        title = ""
+        viewModelScope.launch { resume(id, quiet = false) }
+    }
+
+    fun openSession(row: SessionRow) {
+        stopSpeaking()
+        leaveChat()
+        chatKind = row.kind
+        temporary = false
+        chatModelIs = null
+        items.clear()
+        pendingImages.clear()
+        dropPendingFiles()
+        eraseTempChats()
+        title = row.title.ifEmpty { row.preview }
+        viewModelScope.launch { resume(row.id, quiet = false) }
+    }
+
+    private suspend fun resume(id: String, quiet: Boolean) {
+        if (id.startsWith("raw-")) {
+            if (!quiet) loadRaw(id)
+            return
+        }
+        if (!quiet) loading = true
+        val wasWaiting = busy && sessionId == id
+        try {
+            val ask = JSONObject().put("session_id", id)
+            if (chatKind == ChatKind.Clean) ask.put("profile", CLEAN_PROFILE)
+            val r = hermes("session.resume", ask, 180)
+            sessionId = r.str("session_id").ifEmpty { id }
+            noteChatModel(r.optJSONObject("info"))
+            if (!r.isNull("execution_generation")) generation = r.optLong("execution_generation")
+            if (!r.isNull("revision")) revision = r.optLong("revision")
+            if (!quiet) {
+                // Show the level this chat really runs at. The remembered choice for new chats is not touched.
+                val level = r.optJSONObject("info")?.str("reasoning_effort").orEmpty()
+                thinking = if (LEVELS.any { it.first == level }) level else ""
+            }
+            r.optJSONObject("info")?.str("title")?.let { adoptTitle(it) }
+            val fresh = historyItems(r.optJSONArray("messages") ?: JSONArray())
+            items.clear()
+            items.addAll(fresh)
+            busy = r.optBoolean("running")
+            turnStarted = if (busy) (items.lastOrNull { it is UserItem } as UserItem?)?.at ?: 0L else 0L
+            val sid = sessionId
+            if (sid != null) {
+                when {
+                    busy -> Background.watch(sid, title)
+                    // The answer was finished while the link was down: say so if nobody is looking.
+                    wasWaiting -> Background.finished(sid, (items.lastOrNull { it is AssistantItem } as AssistantItem?)?.text.orEmpty())
+                    else -> Background.done(sid)
+                }
+                if (Background.foreground) Background.clear(sid)
+            }
+            fetchHistoryMedia()
+        } catch (e: Exception) {
+            if (!quiet) {
+                items += NoticeItem(key(), tr("Could not open this chat: %s", e.message))
+            }
+        }
+        loading = false
+    }
+
+    private fun contentText(c: Any?): String = when (c) {
+        is String -> c
+        is JSONArray -> (0 until c.length()).mapNotNull { c.optJSONObject(it) }
+            .filter { it.str("type") == "text" }.joinToString("\n") { it.str("text") }
+        else -> ""
+    }
+
+    private fun historyItems(messages: JSONArray): List<Item> {
+        val out = ArrayList<Item>()
+        var asked = 0L // when the question of the current turn was sent
+        val open = ArrayDeque<Int>() // tool steps whose result has not been seen yet
+        for (i in 0 until messages.length()) {
+            val m = messages.optJSONObject(i) ?: continue
+            val at = (m.optDouble("timestamp", 0.0) * 1000).toLong()
+            when (m.str("role")) {
+                "user" -> {
+                    if (isSummary(contentText(m.opt("content")))) {
+                        // Written by Hermes, not by the user: the question it works on stays the last one asked.
+                        if ((out.lastOrNull() as? NoticeItem)?.quiet != true) out += NoticeItem(key(), tr("The earlier part of this chat was shortened to a summary, to make room in the model's memory."), quiet = true)
+                        continue
+                    }
+                    val (rest, pictures) = splitSentPictures(withoutVoiceNote(contentText(m.opt("content"))))
+                    val (text, files) = splitSentFiles(rest)
+                    if (text.isNotBlank() || pictures.isNotEmpty() || files.isNotEmpty()) {
+                        out += UserItem(key(), text, remote = pictures, at = at, files = files.map { SentFile(it) })
+                    }
+                    asked = at
+                    open.clear()
+                }
+                "assistant" -> {
+                    val text = contentText(m.opt("content"))
+                    val thinking = if (m.isNull("reasoning")) "" else m.str("reasoning")
+                    // Thoughts are kept only with a written answer; the steps between tools would bury the chat.
+                    if (text.isNotBlank()) {
+                        out += AssistantItem(key(), text.trim(), thinking.trim(), at = at, took = if (asked > 0 && at >= asked) at - asked else null)
+                    }
+                    val calls = m.optJSONArray("tool_calls")
+                    if (calls != null) for (k in 0 until calls.length()) {
+                        val c = calls.optJSONObject(k) ?: continue
+                        val name = c.optJSONObject("function")?.str("name").orEmpty().ifEmpty { c.str("name", "tool") }
+                        out += ToolItem(key(), name, true, at = at)
+                        open.addLast(out.lastIndex)
+                    }
+                }
+                "tool" -> open.removeFirstOrNull()?.let { k ->
+                    val t = out[k] as ToolItem
+                    if (at >= t.at && t.at > 0) out[k] = t.copy(took = at - t.at)
+                }
+            }
+        }
+        return out
+    }
+
+    // ---- sending ----
+
+    private suspend fun ensureSession(): String {
+        sessionId?.let { return it }
+        if (chatKind == ChatKind.Raw) { // nothing to create on the PC: the chat exists on the phone only
+            val sid = "raw-" + UUID.randomUUID()
+            sessionId = sid
+            return sid
+        }
+        val create = JSONObject().put("request_id", UUID.randomUUID().toString()).put("source", "gui").put("yolo", autoApprove)
+        if (chatKind == ChatKind.Clean) create.put("profile", CLEAN_PROFILE)
+        if (temporary) create.put("hidden", true) // in no list of chats, on the phone or on the PC
+        if (thinking.isNotEmpty()) create.put("reasoning", thinking)
+        pickedModel?.let { create.put("model", it.model).put("provider", it.provider) }
+        val r = hermes("session.create", create)
+        val sid = r.getString("session_id")
+        noteChatModel(r.optJSONObject("info"))
+        if (temporary) rememberTemp(sid)
+        sessionId = sid
+        if (!r.isNull("execution_generation")) generation = r.optLong("execution_generation")
+        if (!r.isNull("revision")) revision = r.optLong("revision")
+        return sid
+    }
+
+    fun send(input: String, voice: Boolean = false) {
+        val text = input.trim()
+        val images = pendingImages.toList()
+        val files = pendingFiles.toList()
+        if (text.isEmpty() && images.isEmpty() && files.isEmpty()) return
+        if (!maySend()) return
+        if (chatKind == ChatKind.Raw && (images.isNotEmpty() || files.isNotEmpty())) {
+            message = tr("Pictures and files need a Hermes chat.")
+            return
+        }
+
+        // Hermes asked a question: the next thing typed is the answer to it.
+        val open = items.lastOrNull { it is QuestionItem && !it.answered } as QuestionItem?
+        if (open != null && images.isEmpty() && files.isEmpty()) {
+            answerQuestion(open, text)
+            return
+        }
+
+        pendingImages.clear()
+        pendingFiles.clear() // the copies are deleted once they are sent
+        stopSpeaking()
+        val note = if (voice) interruptionNote() else null
+        forgetUnheard()
+        spokenSource.setLength(0)
+        if (Diag.on) Diag.log("sent to Hermes: " + (note?.let { "$it " } ?: "") + text)
+        if (title.isEmpty()) title = text.take(60).ifEmpty { files.firstOrNull()?.name ?: tr("Photo") }
+        val count = ++sendCount
+        val merge = items.indexOfFirst { it.key == mergeKey }
+        if (voice && merge >= 0) {
+            items[merge] = (items[merge] as UserItem).copy(text = text)
+        } else {
+            val item = UserItem(key(), text, images, voice, files = files.map { SentFile(it.name, it.size) })
+            items += item
+            lastUserKey = item.key
+        }
+        mergeKey = null
+        turnStarted = System.currentTimeMillis()
+        busy = true
+        speakNext = voice
+        audio.stopPlaying()
+        streaming = talkOn || speakReplies || voice
+        streamHeard = false
+        if (streaming) {
+            filter = SpeechFilter()
+            unspeakableTold = false
+            phoneVoices?.let { Link.phoneVoices(it) }
+            Link.speakMode(speakOnPhone, onlineVoice)
+            Link.speakStart()
+        }
+        val epoch = chatEpoch
+        val meant = sessionId
+        val profile = if (chatKind == ChatKind.Clean) CLEAN_PROFILE else ""
+        val temp = temporary
+        viewModelScope.launch {
+            var moved = false
+            try {
+                undoing?.join() // a message being taken back must be gone before the next one arrives
+                // Taking a message back can take many seconds, and the user may have opened another
+                // chat meanwhile. What was said belongs to the chat it was said in, never to the one
+                // that happens to be open now.
+                moved = epoch != chatEpoch
+                if (moved && meant == null) return@launch // it was meant for a new chat that was never begun
+                val sid = if (moved) meant!! else ensureSession()
+                if (sid.startsWith("raw-")) {
+                    if (!moved) {
+                        // The answer arrives over a connection of this app alone. Android stops an
+                        // app that is not on screen, and the answer broke off when the screen went
+                        // dark. Watching the chat keeps the app alive until the answer is complete.
+                        Background.watch(sid, title)
+                        sendRaw(sid, note) // a chat with the model alone that was left is not carried on behind the user's back
+                    }
+                    return@launch
+                }
+                if (moved) vlog("the chat was changed meanwhile: the message goes to the chat it was said in")
+                Background.watch(sid, if (moved) text.take(60) else title)
+                val attachments = JSONArray()
+                val kept = ArrayList<String>() // where on the PC the pictures and files of this message lie
+                for (f in images) {
+                    val a = Link.attach(sid, f)
+                    attachments.put(JSONObject().put("path", a.getString("path")).put("mime", a.str("mime", "image/jpeg")))
+                    kept += a.getString("path")
+                }
+                // A file that is no picture is named in the message itself, by the words Hermes
+                // gives for it. Hermes reads a text on its own and opens anything else with its tools.
+                val refs = ArrayList<String>()
+                for (f in files) {
+                    val a = Link.attachFile(sid, f.file, f.name, f.mime, profile)
+                    refs += a.getString("ref_text")
+                    a.str("path").takeIf { it.isNotEmpty() }?.let { kept += it }
+                }
+                if (temp) rememberTemp(sid, kept)
+                files.forEach { it.file.parentFile?.deleteRecursively() }
+                val words = text.ifEmpty {
+                    when {
+                        files.size == 1 && images.isEmpty() -> "Please look at this file."
+                        files.isNotEmpty() -> "Please look at these files."
+                        else -> "Please look at this picture."
+                    }
+                }
+                val params = JSONObject().put("session_id", sid)
+                    .put("text", (note?.let { "$it\n\n" } ?: "") + (if (refs.isEmpty()) "" else refs.joinToString("\n") + "\n\n") + words)
+                    .put("submission_id", UUID.randomUUID().toString())
+                if (attachments.length() > 0) params.put("attachments", attachments)
+                val admission = hermes("prompt.submit", params, 120).str("admission_id")
+                if (moved) return@launch // the rest is bookkeeping for the chat on screen
+                if (warmedSession == sid && text.isNotBlank()) {
+                    // Hermes named the chat after the throwaway message. Name it after the real first one.
+                    warmedSession = null
+                    nameChat(sid, text.replace(Regex("\\s+"), " ").trim().take(60))
+                } else if (files.isNotEmpty() && !temp && items.count { it is UserItem } == 1) {
+                    // Hermes names a chat after the start of its first message, and with a file
+                    // that is the place where the file lies on the PC. The chat is named after
+                    // the user's words, or after the file.
+                    nameChat(sid, text.replace(Regex("\\s+"), " ").trim().take(60).ifEmpty { files.first().name.take(60) })
+                }
+                if (admission.isNotEmpty()) {
+                    if (count <= takenBackUpTo) undo(admission, text) else lastAdmission = count to admission
+                }
+            } catch (e: Exception) {
+                files.forEach { it.file.parentFile?.deleteRecursively() }
+                if (moved || epoch != chatEpoch) return@launch
+                busy = false
+                if (talkOn) talkPhase = Talk.Listening
+                items += NoticeItem(key(), tr("Not sent: %s", e.message))
+            }
+        }
+    }
+
+    /** A name Hermes has not taken yet: which chat, and the name. */
+    private var nameOwed: Pair<String, String>? = null
+
+    /**
+     * Names a chat. Hermes lets no two chats have the same name, so a first message that began an
+     * earlier chat too ("Hello") is refused as a name: then the time of day is added. If Hermes
+     * refuses that as well, the name stays owed and is offered again when the answer is complete.
+     */
+    private fun nameChat(sid: String, name: String) {
+        nameOwed = sid to name
+        viewModelScope.launch {
+            val timed = name.take(52) + " · " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT).format(java.util.Date())
+            for (candidate in listOf(name, timed)) {
+                val taken = runCatching { change(sid, "rename", JSONObject().put("title", candidate)) }
+                    .onFailure { vlog("the chat was not named \"" + candidate.take(40) + "\": " + it.message.orEmpty().take(120)) }
+                    .isSuccess
+                if (taken) {
+                    if (nameOwed?.first == sid) nameOwed = null
+                    return@launch
+                }
+            }
+        }
+    }
+
+    fun stop() {
+        val sid = sessionId ?: return
+        if (chatKind == ChatKind.Raw) {
+            Link.rawStop(sid) // the answer so far is kept: it arrives as a finished, interrupted answer
+            return
+        }
+        viewModelScope.launch {
+            val p = JSONObject().put("session_id", sid)
+            generation?.let { p.put("execution_generation", it) }
+            runCatching { hermes("session.interrupt", p, 30) }.onFailure { message = tr("Could not stop: %s", it.message) }
+        }
+    }
+
+    fun answerApproval(item: ApprovalItem, choice: String) {
+        val sid = sessionId ?: return
+        replace(item, item.copy(answer = choice))
+        viewModelScope.launch {
+            val p = JSONObject().put("session_id", sid).put("prompt_id", item.promptId).put("choice", choice)
+            (item.generation ?: generation)?.let { p.put("execution_generation", it) }
+            runCatching { hermes("approval.respond", p, 60) }.onFailure {
+                replace(item.copy(answer = choice), item)
+                message = tr("Answer not delivered: %s", it.message)
+            }
+        }
+    }
+
+    fun answerQuestion(item: QuestionItem, text: String) {
+        val sid = sessionId ?: return
+        replace(item, item.copy(answered = true))
+        items += UserItem(key(), text)
+        viewModelScope.launch {
+            val p = JSONObject().put("session_id", sid).put("prompt_id", item.promptId).put("answer", text)
+            (item.generation ?: generation)?.let { p.put("execution_generation", it) }
+            runCatching { hermes("clarify.respond", p, 60) }.onFailure { message = tr("Answer not delivered: %s", it.message) }
+        }
+    }
+
+    private fun replace(old: Item, new: Item) {
+        val i = items.indexOfFirst { it.key == old.key }
+        if (i >= 0) items[i] = new
+    }
+
+    // ---- events from Hermes ----
+
+    private fun streamingIndex(): Int {
+        val i = items.lastIndex
+        return if (i >= 0 && (items[i] as? AssistantItem)?.streaming == true) i else -1
+    }
+
+    private fun appendToStream(text: String = "", thinking: String = "") {
+        if (text.isEmpty() && thinking.isEmpty()) return
+        val i = streamingIndex()
+        if (i < 0) {
+            items += AssistantItem(key(), text, thinking, streaming = true)
+        } else {
+            val a = items[i] as AssistantItem
+            items[i] = a.copy(text = a.text + text, thinking = a.thinking + thinking)
+        }
+    }
+
+    /** Ends the bubble being written, for example when a tool starts. An empty one is dropped. */
+    private fun sealStream() {
+        val i = streamingIndex()
+        if (i < 0) return
+        val a = items[i] as AssistantItem
+        if (a.text.isBlank() && a.thinking.isBlank()) items.removeAt(i) else items[i] = a.copy(streaming = false)
+    }
+
+    private fun onEvent(e: JSONObject) {
+        val sid = e.str("session_id")
+        if (sid.isNotEmpty() && sid != sessionId) return
+        if (e.str("admission_id").let { it.isNotEmpty() && it in cancelled }) return // an answer to a message that was taken back
+        if (warming) { // the throwaway message is never shown
+            if (e.str("type") == "message.complete") warmed?.complete(Unit)
+            return
+        }
+        val p = e.optJSONObject("payload") ?: JSONObject()
+        if (!p.isNull("execution_generation")) generation = p.optLong("execution_generation")
+        when (e.str("type")) {
+            "message.start" -> busy = true
+            "message.delta" -> {
+                appendToStream(text = p.str("text"))
+                if (streaming) speakFeed(filter.feed(p.str("text")))
+            }
+            "reasoning.delta" -> appendToStream(thinking = p.str("text"))
+            "tool.start" -> {
+                sealStream()
+                items += ToolItem(key(), p.str("name", "tool"), false)
+            }
+            "tool.complete" -> {
+                val i = items.indexOfLast { it is ToolItem && !it.done }
+                if (i >= 0) items[i] = (items[i] as ToolItem).let { it.copy(done = true, took = System.currentTimeMillis() - it.at) }
+            }
+            "approval.request" -> {
+                sealStream()
+                items += ApprovalItem(
+                    key(), p.str("prompt_id"), if (p.isNull("execution_generation")) null else p.optLong("execution_generation"),
+                    title = firstText(p, "description").ifEmpty { tr("Hermes asks for permission") },
+                    detail = firstText(p, "command"),
+                    choices = strings(p.optJSONArray("choices")).ifEmpty { listOf("once", "deny") },
+                )
+            }
+            "clarify.request" -> {
+                sealStream()
+                items += QuestionItem(
+                    key(), p.str("prompt_id"), if (p.isNull("execution_generation")) null else p.optLong("execution_generation"),
+                    firstText(p, "question").ifEmpty { tr("Hermes has a question.") },
+                    choices = strings(p.optJSONArray("choices")),
+                )
+            }
+            // The request was answered somewhere else, for example from the notification.
+            "approval.settled" -> {
+                val i = items.indexOfLast { it is ApprovalItem && it.promptId == p.str("prompt_id") && it.answer == null }
+                if (i >= 0) items[i] = (items[i] as ApprovalItem).copy(answer = p.str("choice").ifEmpty { "once" })
+            }
+            "clarify.settled" -> {
+                val i = items.indexOfLast { it is QuestionItem && it.promptId == p.str("prompt_id") && !it.answered }
+                if (i >= 0) items[i] = (items[i] as QuestionItem).copy(answered = true)
+            }
+            "error" -> items += NoticeItem(key(), p.str("message", "Something went wrong on the PC."))
+            "session.info" -> adoptTitle(p.str("title"))
+            "message.complete" -> complete(p)
+        }
+    }
+
+    /** Takes a title from Hermes unless it says less than the one already shown. */
+    private fun adoptTitle(raw: String) {
+        val t = cleanTitle(raw)
+        if (t.isNotEmpty() && (t != tr("Photo") || title.isEmpty())) title = t
+    }
+
+    private fun strings(a: JSONArray?): List<String> =
+        if (a == null) emptyList() else (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }
+
+    private fun firstText(p: JSONObject, vararg names: String): String {
+        for (n in names) {
+            val v = p.opt(n)
+            if (v is String && v.isNotBlank()) return v
+        }
+        return ""
+    }
+
+    private fun complete(p: JSONObject) {
+        val text = p.str("text")
+        var i = streamingIndex()
+        val now = System.currentTimeMillis()
+        val took = if (turnStarted > 0) now - turnStarted else null
+        if (i < 0 && text.isNotBlank()) {
+            items += AssistantItem(key(), text, at = now, took = took)
+            i = items.lastIndex
+        } else if (i >= 0) {
+            val a = items[i] as AssistantItem
+            // The final text is authoritative: it repairs anything the stream may have lost on the way.
+            items[i] = a.copy(text = text.ifBlank { a.text }, streaming = false, at = now, took = took)
+        }
+        turnStarted = 0L
+        // Tools that never reported their end are not left spinning.
+        for (k in items.indices) (items[k] as? ToolItem)?.takeIf { !it.done }?.let { items[k] = it.copy(done = true) }
+        busy = false
+        if (chatKind == ChatKind.Raw) saveRaw()
+        if (talkOn && talkPhase == Talk.Thinking && !audio.isPlaying && text.isBlank()) talkPhase = Talk.Listening
+        if (!p.isNull("error") && p.str("error").isNotBlank()) items += NoticeItem(key(), p.str("error"))
+        if (i < 0) return
+        val done = items[i] as AssistantItem
+        nameOwed?.let { (sid, name) -> if (sid == sessionId) nameChat(sid, name) else nameOwed = null }
+        fetchMedia(done, fresh = true) // a new answer: what it names may have changed since it was last fetched
+        saidText = withoutMediaLines(done.text)
+        if (Diag.on) Diag.log("Hermes's answer in full: " + saidText.take(4000))
+        if (streaming) {
+            speakFeed(filter.finish())
+            Link.speakDone() // the player stops by itself when Hermes reports that all sound was delivered
+            streaming = false
+            // If the live channel produces no sound, the finished answer is read the plain way.
+            // Whether it does is for the channel to say: it reports a start, an end or a failure
+            // (see onVoice). Guessing from a short wait made short answers be read twice, slightly
+            // apart, whenever the first sound took longer than the wait. The long wait here is only
+            // for a channel that never reports anything at all.
+            if (!streamHeard && withoutMediaLines(done.text).isNotBlank()) {
+                unheard = done
+                viewModelScope.launch {
+                    kotlinx.coroutines.delay(15_000)
+                    if (unheard === done) readUnheard()
+                }
+            }
+        } else if ((speakReplies || speakNext) && withoutMediaLines(done.text).isNotBlank()) {
+            speak(done)
+        }
+        speakNext = false
+    }
+
+    // ---- files coming from the PC ----
+
+    private fun fetchHistoryMedia() {
+        items.filterIsInstance<AssistantItem>().takeLast(20).forEach { fetchMedia(it) }
+        items.filterIsInstance<UserItem>().filter { it.remote.isNotEmpty() }.takeLast(10).forEach { fetchSent(it) }
+    }
+
+    /** Brings one picture from the PC into the cache, or returns the copy already there. */
+    /** Fetches a picture that an answer shows by its web address. Only secure addresses, and nothing huge. */
+    private suspend fun fetchFromWeb(address: String): File? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val dest = File(kept("media"), "${address.hashCode().toUInt()}-web")
+        if (dest.exists()) return@withContext dest
+        runCatching {
+            val c = java.net.URL(address).openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 10_000
+            c.readTimeout = 20_000
+            try {
+                c.inputStream.use { input ->
+                    val part = File(dest.path + ".part")
+                    part.outputStream().use { out ->
+                        val buf = ByteArray(65536)
+                        var total = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            total += n
+                            if (total > 12_000_000) throw java.io.IOException("too large")
+                            out.write(buf, 0, n)
+                        }
+                    }
+                    part.renameTo(dest)
+                }
+            } finally {
+                c.disconnect()
+            }
+            dest
+        }.getOrNull()?.takeIf { it.exists() }
+    }
+
+    /**
+     * Fetches a file from the PC and keeps it. A file fetched before is used again, unless [fresh]:
+     * Hermes often corrects a picture and saves it under the same name, so what a new answer names
+     * is fetched again, and the copy kept from before is only the fallback.
+     */
+    private suspend fun fetchPicture(path: String, sid: String, fresh: Boolean = false): File? {
+        val dir = kept("media")
+        val name = path.substringAfterLast('/').substringAfterLast('\\')
+        val dest = File(dir, "${path.hashCode().toUInt()}-$name")
+        if (dest.exists() && !fresh) return dest
+        val incoming = File(dest.path + ".new")
+        val got = runCatching { Link.getFile("/api/fs/download?path=${enc(path)}&session_id=${enc(sid)}", incoming) }.isSuccess && incoming.length() > 0
+        if (got) {
+            dest.delete()
+            incoming.renameTo(dest)
+        } else {
+            incoming.delete()
+        }
+        return dest.takeIf { it.exists() }
+    }
+
+    private fun fetchSent(item: UserItem) {
+        val sid = sessionId ?: return
+        viewModelScope.launch {
+            val files = item.remote.mapNotNull { fetchPicture(it, sid) }
+            val i = items.indexOfFirst { it.key == item.key }
+            if (i >= 0 && files.isNotEmpty()) (items[i] as? UserItem)?.let { items[i] = it.copy(images = files) }
+        }
+    }
+
+    /** Fetches a file Hermes made from the PC, to be saved on the phone. [done] gets null when it could not be fetched. */
+    fun fetchForSaving(file: RemoteFile, done: (File?) -> Unit) {
+        val sid = sessionId
+        viewModelScope.launch { done(if (sid == null) null else fetchPicture(file.path, sid, fresh = true)) }
+    }
+
+    private fun fetchMedia(item: AssistantItem, fresh: Boolean = false) {
+        val paths = mediaPaths(item.text)
+        val sid = sessionId
+        if (paths.isEmpty() || sid == null) return
+        viewModelScope.launch {
+            val pictures = ArrayList<File>()
+            val audio = ArrayList<File>()
+            val files = ArrayList<String>()
+            val downloads = ArrayList<RemoteFile>()
+            val videos = ArrayList<File>()
+            val pages = ArrayList<File>()
+            for (path in paths) {
+                val name = path.substringAfterLast('/').substringAfterLast('\\').substringBefore('?').ifEmpty { path }
+                val web = path.startsWith("https://")
+                val page = !web && PAGE.containsMatchIn(name)
+                val video = !web && VIDEO.containsMatchIn(name)
+                val picture = web || PICTURE.containsMatchIn(name) // a picture from the web often has no ending to tell by
+                if (!picture && !page && !video && !AUDIO.containsMatchIn(name)) {
+                    downloads += RemoteFile(name, path)
+                    continue
+                }
+                val got = if (web) fetchFromWeb(path) else fetchPicture(path, sid, fresh)
+                when {
+                    got == null -> files += tr("%s (could not be fetched)", name)
+                    page -> pages += got
+                    video -> videos += got
+                    picture -> pictures += got
+                    else -> audio += got
+                }
+            }
+            val i = items.indexOfFirst { it.key == item.key }
+            if (i >= 0) (items[i] as? AssistantItem)?.let { items[i] = it.copy(pictures = pictures, audio = audio, files = files, downloads = downloads, videos = videos, pages = pages) }
+            if (audio.isNotEmpty()) {
+                lastClips = audio
+                clipsUnheard = true
+                if (talkOn && autoPlayClips) playClipsInTalk(audio)
+            }
+        }
+    }
+
+    // ---- audio clips from Hermes during a hands-free conversation ----
+    //
+    // Hermes sometimes answers with a recording, for example something to listen to and repeat.
+    // In a conversation nobody is looking at the screen to tap "play", so the clip is played by
+    // itself, after Hermes has finished speaking the answer. It can be interrupted like speech,
+    // and asked for again by voice.
+
+    /** Whether clips are played by themselves during a hands-free conversation. */
+    var autoPlayClips by mutableStateOf(prefs.getBoolean("auto_play_clips", true))
+
+    fun changeAutoPlayClips(on: Boolean) {
+        autoPlayClips = on
+        prefs.edit().putBoolean("auto_play_clips", on).apply()
+    }
+
+    /** The clips of the newest answer that had any: what "play it" means. */
+    private var lastClips: List<File> = emptyList()
+    private var clipsUnheard = false // the last clips arrived but were not played to their end
+    private val clipQueue = ArrayDeque<File>()
+    private var talkClip: File? = null // the clip being played as part of the conversation
+
+    private fun playClipsInTalk(files: List<File>) {
+        if (!talkOn || files.isEmpty()) return
+        clipQueue.clear()
+        clipQueue.addAll(files)
+        // While Hermes still speaks, the clips wait: they start when the speech has ended.
+        if (!audio.isPlaying && talkClip == null && !streaming) nextTalkClip()
+    }
+
+    private fun nextTalkClip() {
+        val file = clipQueue.removeFirstOrNull()
+        if (file == null || !talkOn) {
+            if (file == null && talkClip != null) clipsUnheard = false // the last one played to its end
+            talkClip = null
+            if (talkOn) {
+                saidUntil = SystemClock.elapsedRealtime()
+                Link.listenLoud(false, keep = echoFree)
+                audio.muted = false
+                if (talkPhase == Talk.Speaking) talkPhase = Talk.Listening
+            }
+            return
+        }
+        if (!file.exists()) {
+            nextTalkClip()
+            return
+        }
+        try {
+            player?.let { p -> runCatching { p.stop() }; p.release() }
+            player = MediaPlayer().apply {
+                if (audio.callMode) {
+                    setAudioAttributes(
+                        android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build(),
+                    )
+                }
+                setDataSource(file.absolutePath)
+                setOnCompletionListener { viewModelScope.launch { if (talkClip == file) nextTalkClip() } }
+                prepare()
+                start()
+            }
+            talkClip = file
+            speakingKey = "clip:" + file.absolutePath
+            talkPhase = Talk.Speaking
+            Link.listenLoud(true)
+            // The phone's echo removal covers everything the loudspeaker plays, so the microphone
+            // may stay open on a phone that was found clean. Otherwise it is closed for the clip.
+            talkByVoice = voiceInterrupt && ((echoFree && prefs.getBoolean("echo_clean", false)) || audio.headset())
+            audio.muted = !talkByVoice
+            vlog("playing an audio clip from Hermes")
+        } catch (e: Exception) {
+            talkClip = null
+            nextTalkClip()
+        }
+    }
+
+    /** Stops a clip that plays as part of the conversation and forgets the ones waiting. */
+    private fun stopTalkClips() {
+        clipQueue.clear()
+        if (talkClip == null) return
+        talkClip = null
+        speakingKey = null
+        player?.let { p -> runCatching { p.stop() }; p.release() }
+        player = null
+    }
+
+    /** "Play it", "включи аудио" and the like: the user asks for the last clip, not Hermes for an answer. */
+    private fun isPlayCommand(heard: String): Boolean {
+        if (lastClips.isEmpty()) return false
+        val plain = heard.lowercase().filter { it.isLetterOrDigit() || it == ' ' || it == '\'' }.trim()
+        if (plain.isEmpty() || words(plain).size > 6) return false
+        if (PLAY_COMMANDS.any { plain.contains(it) }) return true
+        // Speech recognition often hears a short "play it" as "plate", "played" or just "play".
+        // While a clip has not been heard yet, that is close enough.
+        return clipsUnheard && words(plain).size <= 3 && PLAY_MISHEARD.any { plain.startsWith(it) }
+    }
+
+    /** Whether a phrase is a request to stop and nothing else, such as "А, стоп, стоп." or "Stop, thank you." */
+    private fun onlyAsksToStop(heard: String): Boolean {
+        val said = spacedWords(heard.lowercase().map { if (it.isLetter() || it == ' ' || it == '\'') it else ' ' }.joinToString(""))
+        if (said.isEmpty() || said.size > 6 || !asksToStop(heard)) return false
+        return said.all { w -> w in STOP_WORDS || w in STOP_COMPANY || w in FILLERS || STOP_STEMS.any { w.startsWith(it) } }
+    }
+
+    /** A request to stop and nothing else, made with a plain word for stopping: "Stop.", "Стоп, хватит." */
+    private fun firmlyAsksToStop(heard: String): Boolean {
+        if (!onlyAsksToStop(heard)) return false
+        val said = spacedWords(heard.lowercase().map { if (it.isLetter() || it == ' ') it else ' ' }.joinToString(""))
+        return said.any { w -> w in STOP_FIRM || STOP_STEMS.any { w.startsWith(it) } } || heard.any { it == '停' }
+    }
+
+    /** Words people say while they listen or think, which ask for nothing. */
+    private fun isFiller(heard: String): Boolean {
+        val said = spacedWords(heard.lowercase().map { if (it.isLetter() || it == ' ') it else ' ' }.joinToString(""))
+        return said.size <= 3 && said.all { it in FILLERS }
+    }
+
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+    // ---- pictures going to the PC ----
+
+    fun newCameraFile(): File = File(File(ctx.cacheDir, "camera").apply { mkdirs() }, "photo-${System.currentTimeMillis()}.jpg")
+
+    fun addPicture(uri: Uri) {
+        viewModelScope.launch {
+            val f = withContext(Dispatchers.IO) { runCatching { shrink(uri) }.getOrNull() }
+            if (f == null) message = tr("This picture could not be read.") else if (pendingImages.size < 6) pendingImages += f
+        }
+    }
+
+    fun addPicture(file: File) = addPicture(Uri.fromFile(file))
+
+    // ---- files going to the PC ----
+
+    /**
+     * Takes a file the user picked. A picture goes the way of pictures, so that the model sees it.
+     * Anything else is copied into the app under its own name and sent as it is.
+     */
+    fun addFile(uri: Uri) {
+        viewModelScope.launch {
+            val kind = runCatching { ctx.contentResolver.getType(uri) }.getOrNull().orEmpty()
+            if (kind.startsWith("image/") && kind != "image/svg+xml") {
+                addPicture(uri)
+                return@launch
+            }
+            val f = withContext(Dispatchers.IO) { runCatching { copyIn(uri, kind) }.getOrNull() }
+            when {
+                f == null -> message = tr("This file could not be read.")
+                f.size > MAX_FILE -> {
+                    f.file.parentFile?.deleteRecursively()
+                    message = tr("The file is larger than 25 MB.")
+                }
+                pendingFiles.size >= 6 -> {
+                    f.file.parentFile?.deleteRecursively()
+                    message = tr("No more than 6 files go with one message.")
+                }
+                else -> pendingFiles += f
+            }
+        }
+    }
+
+    fun removePendingFile(f: PendingFile) {
+        pendingFiles.remove(f)
+        f.file.parentFile?.deleteRecursively()
+    }
+
+    private fun dropPendingFiles() {
+        pendingFiles.toList().forEach { it.file.parentFile?.deleteRecursively() }
+        pendingFiles.clear()
+    }
+
+    private fun copyIn(uri: Uri, kind: String): PendingFile {
+        var name = ""
+        ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) name = c.getString(0).orEmpty()
+        }
+        name = name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().takeLast(120).ifEmpty { "file" }
+        val dir = File(File(ctx.cacheDir, "outgoing"), UUID.randomUUID().toString()).apply { mkdirs() }
+        val dest = File(dir, name)
+        var total = 0L
+        ctx.contentResolver.openInputStream(uri)!!.use { input ->
+            dest.outputStream().use { out ->
+                val buf = ByteArray(1 shl 16)
+                while (total <= MAX_FILE) { // a file that is too large is refused anyway: the rest is not copied
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    total += n
+                }
+            }
+        }
+        return PendingFile(dest, name, total, kind)
+    }
+
+    /** Phone photos are far larger than a vision model needs. Shrinking keeps uploads quick on mobile data. */
+    private fun shrink(uri: Uri): File {
+        val resolver = ctx.contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
+        val longest = maxOf(bounds.outWidth, bounds.outHeight)
+        if (longest <= 0) error("not a picture")
+        var sample = 1
+        while (longest / (sample * 2) >= MAX_SIDE) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        var bmp = resolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, opts) } ?: error("not a picture")
+        val scale = MAX_SIDE.toFloat() / maxOf(bmp.width, bmp.height)
+        val rotation = runCatching {
+            resolver.openInputStream(uri).use { android.media.ExifInterface(it!!).getAttributeInt("Orientation", 1) }
+        }.getOrDefault(1).let { if (it == 6) 90f else if (it == 3) 180f else if (it == 8) 270f else 0f }
+        if (scale < 1f || rotation != 0f) {
+            val m = Matrix()
+            if (scale < 1f) m.postScale(scale, scale)
+            if (rotation != 0f) m.postRotate(rotation)
+            bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+        }
+        val out = File(kept("outgoing"), "picture-${System.currentTimeMillis()}-${counter++}.jpg")
+        FileOutputStream(out).use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+        return out
+    }
+
+    // ---- voice ----
+
+    fun startRecording() {
+        if (recording || transcribing) return
+        if (!maySend()) return
+        stopSpeaking()
+        val file = File(ctx.cacheDir, "voice-message.m4a")
+        try {
+            @Suppress("DEPRECATION")
+            val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else MediaRecorder()
+            r.setAudioSource(MediaRecorder.AudioSource.MIC)
+            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            r.setAudioChannels(1)
+            r.setAudioSamplingRate(16000)
+            r.setAudioEncodingBitRate(48000)
+            r.setOutputFile(file.absolutePath)
+            r.prepare()
+            r.start()
+            recorder = r
+            recordingFile = file
+            recordingSince = SystemClock.elapsedRealtime()
+            recording = true
+        } catch (e: Exception) {
+            recorder = null
+            message = tr("The microphone could not be started.")
+        }
+    }
+
+    /** Ends the recording. With [send] the words go to Hermes; without, the recording is thrown away. */
+    fun stopRecording(send: Boolean) {
+        val r = recorder ?: return
+        recorder = null
+        recording = false
+        val long = SystemClock.elapsedRealtime() - recordingSince > 500
+        val ok = runCatching { r.stop() }.isSuccess
+        r.release()
+        val file = recordingFile ?: return
+        if (!send || !ok || !long) {
+            if (send) message = tr("Hold on a little longer to record.")
+            return
+        }
+        transcribing = true
+        viewModelScope.launch {
+            try {
+                val text = Link.transcribe(file, "audio/mp4")
+                if (text.isBlank()) message = tr("I did not catch that.") else send(text, voice = true)
+            } catch (e: Exception) {
+                message = tr("Voice not understood: %s", e.message)
+            }
+            transcribing = false
+        }
+    }
+
+    // ---- hands-free conversation ----
+
+    /**
+     * Development switches, read from a file a developer can put on the phone over USB:
+     * files/voice-tuning.json, for example {"capture_dir":"...","echo_delay_ms":120}. Absent in normal use.
+     */
+    private fun tuning(): JSONObject? = runCatching {
+        JSONObject(File(ctx.filesDir, "voice-tuning.json").readText())
+    }.getOrNull()
+
+    private val recordingForTuning get() = tuning()?.has("capture_dir") == true
+
+    /** The microphone was found to hear the loudspeaker after all. Measured anew in every conversation. */
+    private var echoLeaks = false
+
+    private val echoFree get() = audio.micSource.startsWith("communication") && !echoLeaks
+
+    private fun listenOptions(): JSONObject {
+        // The app's own echo canceller stays off: measured on a real phone, the loudspeaker changes
+        // the sound too much for it, while the phone's own echo removal works well.
+        val o = JSONObject().put("echo_off", true).put("echo_free", echoFree)
+        tuning()?.let { t -> t.keys().forEach { o.put(it, t.get(it)) } }
+        return o
+    }
+
+    /** Starts listening without a button. The screen has made sure the microphone may be used. */
+    fun startTalk() {
+        if (talkOn) return
+        if (!maySend()) return
+        stopSpeaking()
+        audio.enterConversation()
+        // To be interrupted by voice, the app must not hear itself. The phone's "voice communication"
+        // microphone takes care of that: the phone knows exactly what its loudspeaker plays.
+        audio.micSource = tuning()?.optString("mic_source", "").orEmpty().ifEmpty { if (voiceInterrupt) "communication" else "recognition" }
+        if (audio.callMode) audio.micSource = "communication"
+        // A conversation that was ended while the microphone was closed for an answer must not
+        // leave it closed: the next conversation would hear nothing at all.
+        audio.muted = false
+        val recording = diagRecord && Diag.start(ctx, diagInfo())
+        if (!audio.startListening(16000)) {
+            Diag.stop()
+            audio.leaveConversation()
+            message = tr("The microphone could not be started.")
+            return
+        }
+        talkOn = true
+        if (recording) items += NoticeItem(key(), tr("This conversation is being recorded for diagnosis. You can switch that off in the settings."))
+        // What the phone's own voice plays cannot be measured the way Hermes's voice is, so with it
+        // the microphone stays open only on a phone that was found clean before.
+        echoLeaks = !audio.callMode && speakOnPhone && !prefs.getBoolean("echo_clean", false)
+        talkPhase = Talk.Listening
+        talkHeard = ""
+        carry = ""
+        wordlessHolds = 0
+        wakeModel()
+        Link.listenStart(turnGap, listenOptions())
+        // Quick answers matter more than deep ones while talking. The level comes back when the conversation ends.
+        if (thinking != "none") {
+            thinkingBeforeTalk = thinking
+            changeThinking("none", remember = false)
+        }
+        warmUp()
+    }
+
+    fun endTalk() {
+        if (!talkOn) return
+        talkOn = false
+        deciding = false
+        Link.listenStop()
+        Link.speakStop()
+        audio.stopListening()
+        audio.stopPlaying()
+        stopTalkClips()
+        audio.leaveConversation()
+        audio.muted = false
+        forgetUnheard()
+        Diag.stop()
+        refreshDiag()
+        streaming = false
+        talkHeard = ""
+        thinkingBeforeTalk?.let { changeThinking(it, remember = false) }
+        thinkingBeforeTalk = null
+    }
+
+    /** The user spoke while Hermes was answering. */
+    /** The user tapped the conversation panel: Hermes stops talking, or stops working on the answer. */
+    fun tapInterrupt() {
+        if (!talkOn || (talkPhase != Talk.Speaking && talkPhase != Talk.Thinking)) return
+        rememberUnheard()
+        deciding = false
+        saidUntil = SystemClock.elapsedRealtime()
+        Link.speakStop()
+        audio.stopPlaying()
+        stopTalkClips()
+        Link.listenLoud(false)
+        audio.muted = false
+        streaming = false
+        if (busy) stop()
+        talkPhase = Talk.Listening
+    }
+
+    /** It was only the phone's own voice: carry on speaking where it stopped. */
+    private fun carryOn() {
+        deciding = false
+        talkHeard = ""
+        if (audio.isPlaying || talkClip != null) {
+            talkPhase = Talk.Speaking
+            // Off and on again makes the listener forget what it half heard and ignore the next moment.
+            if (!echoFree) {
+                Link.listenLoud(false, keep = true)
+                Link.listenLoud(true)
+            }
+            audio.resumePlaying()
+            if (talkClip != null) runCatching { player?.start() }
+        } else {
+            talkPhase = Talk.Listening
+        }
+    }
+
+    private fun interrupt() {
+        rememberUnheard()
+        val waiting = talkPhase == Talk.Thinking && !deciding
+        deciding = false
+        saidUntil = SystemClock.elapsedRealtime()
+        Link.speakStop()
+        audio.stopPlaying()
+        stopTalkClips()
+        Link.listenLoud(false, keep = true) // the words that cut in are the start of the next turn
+        audio.muted = false
+        streaming = false
+        // Cut off before a word was spoken: the user was not finished, so the new words continue the old ones.
+        if (waiting && lastSpoken.isNotEmpty()) {
+            carry = lastSpoken
+            takeBack()
+        } else if (busy) {
+            stop()
+        }
+    }
+
+    private var levelPeak = 0.0
+    private var levelLogged = 0L
+
+    /**
+     * The words of a sentence, for counting and comparing. Chinese and Japanese are written without
+     * spaces, so there every character counts as a word.
+     */
+    private fun words(s: String): List<String> = spacedWords(s).flatMap { w ->
+        if (w.any { Character.UnicodeScript.of(it.code) in UNSPACED }) w.map { it.toString() } else listOf(w)
+    }
+
+    private fun spacedWords(s: String) = Regex("[\\p{L}\\p{N}]+").findAll(s.lowercase()).map { it.value }.toList()
+
+    /**
+     * True when what the microphone "heard" is the app's own voice coming back from the loudspeaker:
+     * it arrives right after Hermes spoke and consists of words Hermes just said.
+     */
+    private fun isEcho(heard: String): Boolean {
+        val recent = deciding || audio.isPlaying || SystemClock.elapsedRealtime() - saidUntil < 5000
+        val spoken = saidText + " " + (items.lastOrNull { it is AssistantItem } as AssistantItem?)?.text.orEmpty()
+        if (!recent || spoken.isBlank()) return false
+        val h = words(heard)
+        if (h.isEmpty()) return true
+        // With the echo removed by the phone, a word or two is the user cutting in, even when Hermes
+        // happened to say the same word. Only a longer run of the same words is the app hearing itself.
+        if (echoFree && h.size < 3) return false
+        val said = words(spoken).toSet()
+        return h.count { it in said } >= (h.size * 7 + 9) / 10
+    }
+
+    private fun onVoice(e: JSONObject) {
+        // A trace for tuning, readable over USB only. It records what happened and when, never the words.
+        if (e.str("e") == "level") {
+            levelPeak = maxOf(levelPeak, e.optDouble("v", 0.0))
+            val now = SystemClock.elapsedRealtime()
+            if (now - levelLogged > 1000) {
+                vlog("level peak=%.3f phase=%s".format(levelPeak, if (talkOn) talkPhase.name else "off"))
+                levelPeak = 0.0
+                levelLogged = now
+            }
+        } else {
+            vlog("${e.str("t")}/${e.str("e")} phase=${if (talkOn) talkPhase.name else "off"} chars=${e.str("text").length} wait_ms=${e.optInt("wait_ms")} ${e.optInt("first_bytes")} ${e.optLong("samples")}")
+        }
+        when (e.str("t")) {
+            "speech" -> when (e.str("e")) {
+                "start" -> {
+                    streamHeard = true
+                    unheard = null
+                    if (Diag.on) viewModelScope.launch {
+                        kotlinx.coroutines.delay(600) // by then the phone knows where this sound is going
+                        Diag.log("speech begins; " + audio.route())
+                    }
+                    talkClip?.let { early -> // the clip arrived before the first word: it goes after the speech
+                        val waiting = listOf(early) + clipQueue
+                        stopTalkClips()
+                        clipQueue.addAll(waiting)
+                    }
+                    if (talkOn) {
+                        talkPhase = Talk.Speaking
+                        Link.listenLoud(true)
+                        talkByVoice = voiceInterrupt && (echoFree || audio.headset())
+                        audio.muted = !talkByVoice && !recordingForTuning
+                    }
+                    audio.play(e.optInt("rate", 24000), conversation = talkOn) {
+                        viewModelScope.launch {
+                            saidUntil = SystemClock.elapsedRealtime()
+                            if (talkOn && clipQueue.isNotEmpty()) {
+                                nextTalkClip() // Hermes also sent a recording: it follows the spoken answer
+                            } else {
+                                Link.listenLoud(false, keep = echoFree) // with echo removed, words spoken right at the end count
+                                audio.muted = false
+                                if (talkOn && talkPhase == Talk.Speaking) talkPhase = Talk.Listening
+                            }
+                        }
+                    }
+                }
+                "end" -> {
+                    audio.endPlaying()
+                    readUnheard() // an end without a start: there was nothing to play
+                    // An answer of nothing but a smiley has no sound at all. The conversation goes on listening.
+                    if (talkOn && !busy && !audio.isPlaying && talkPhase == Talk.Thinking) talkPhase = Talk.Listening
+                }
+                "error", "fallback" -> {
+                    audio.endPlaying()
+                    readUnheard()
+                    if (talkOn && !audio.isPlaying && (talkPhase == Talk.Speaking || (talkPhase == Talk.Thinking && !busy))) talkPhase = Talk.Listening
+                }
+            }
+            "wake" -> onWake(e)
+            "voice" -> if (talkOn) when (e.str("e")) {
+                "level" -> {
+                    talkLevel = e.optDouble("v", 0.0).toFloat()
+                    // Loudness alone never ends an answer. It used to: sound that went on while the
+                    // speech was held counted as somebody talking, and the answer was dropped
+                    // without waiting for the words. In recordings from a car and from a room with
+                    // another voice in it, that dropped answer after answer that nobody had asked
+                    // to stop, a few words in. The answer now stays held while the sound lasts and
+                    // goes on when no words come out of it; only words stop it.
+                }
+                "echo" -> {
+                    vlog("microphone hears the loudspeaker: ${e.optBoolean("leaks")} ratio=${e.optDouble("ratio")}")
+                    // One loud start may be somebody talking over the answer; only two in a row are
+                    // taken as the phone hearing itself. Until then the microphone is closed just
+                    // for this one answer, to be safe.
+                    if (!e.optBoolean("leaks")) {
+                        if (!audio.callMode) prefs.edit().putBoolean("echo_clean", true).apply()
+                    } else if (e.optBoolean("confirmed")) {
+                        if (!audio.callMode) prefs.edit().putBoolean("echo_clean", false).apply()
+                        echoLeaks = true
+                    }
+                    if (e.optBoolean("leaks")) {
+                        if (talkPhase == Talk.Speaking) {
+                            talkByVoice = voiceInterrupt && audio.headset()
+                            audio.muted = !talkByVoice && !recordingForTuning
+                        }
+                    }
+                }
+                "speech" -> {
+                    if (soundSince == 0L) soundSince = System.currentTimeMillis()
+                    if (talkPhase == Talk.Speaking && (audio.isPlaying || talkClip != null)) {
+                        if (deciding) return // already held: a sound alone decides nothing, the words will
+                        if (noisyPlace) {
+                            // In a car, or where sounds without words kept holding the answer up,
+                            // the answer goes on through sounds, and only words stop it. Measured in
+                            // a car: there is a sound every few seconds, and holding the answer for
+                            // each, or stopping it because the sound went on, left stories unread.
+                            vlog("sound over the answer: not held, waiting for words")
+                            return
+                        }
+                        // Hold the speech and listen. What was heard decides whether it stops for good.
+                        deciding = true
+                        heldAt = SystemClock.elapsedRealtime()
+                        heldLoud = 0
+                        audio.pausePlaying()
+                        if (talkClip != null) runCatching { player?.pause() }
+                        talkPhase = Talk.Hearing
+                    } else if (talkPhase == Talk.Thinking) {
+                        // Hermes is working on the question. A sound is not a reason to start that
+                        // work again: only more words are, and they are dealt with when they arrive.
+                    } else {
+                        talkPhase = Talk.Hearing
+                    }
+                }
+                "faint" -> vlog("a sound too quiet to be the speaker, not looked up: level " + e.optInt("level") + ", the speaker's usual " + e.optInt("usual"))
+                "partial" -> {
+                    if (Diag.on) Diag.log("hearing so far: " + e.str("text"))
+                    if (deciding || (noisyPlace && talkPhase == Talk.Speaking && (audio.isPlaying || talkClip != null))) {
+                        if (isEcho(e.str("text"))) return
+                        if (noisyPlace && words(e.str("text")).size <= 2 && !asksToStop(e.str("text"))) return // the finished phrase decides
+                        interrupt() // real words from the user: Hermes stops for good
+                        cutIn = true
+                        wordlessHolds = 0
+                        talkPhase = Talk.Hearing
+                    }
+                    if (talkPhase == Talk.Thinking && isFiller(e.str("text"))) return
+                    talkHeard = listOf(carry, e.str("text")).filter { it.isNotBlank() }.joinToString(" ")
+                }
+                "quiet" -> if (deciding) {
+                    soundSince = 0L
+                    cutIn = false
+                    wordlessHolds++
+                    vlog("no words in that sound: the answer goes on (" + wordlessHolds + ")")
+                    carryOn()
+                } else if (carry.isNotBlank()) {
+                    // A message was taken back, but nothing understandable followed: send it after all.
+                    val text = carry
+                    carry = ""
+                    talkPhase = Talk.Thinking
+                    send(text, voice = true)
+                } else if (talkPhase == Talk.Hearing) {
+                    soundSince = 0L
+                    cutIn = false
+                    talkPhase = Talk.Listening
+                } else {
+                    soundSince = 0L
+                }
+                "turn" -> {
+                    if (Diag.on) Diag.log("heard, phrase finished: " + e.str("text"))
+                    // Turning speech into text takes seconds, more while the model is busy. What
+                    // counts is when the words were said.
+                    val saidAt = if (soundSince > 0L) soundSince else System.currentTimeMillis()
+                    soundSince = 0L
+                    if (isEcho(e.str("text"))) {
+                        vlog("dropped as the app's own echo")
+                        if (deciding) {
+                            wordlessHolds++
+                            carryOn()
+                        } else {
+                            talkHeard = ""
+                            if (talkPhase == Talk.Hearing) talkPhase = if (audio.isPlaying) Talk.Speaking else Talk.Listening
+                        }
+                        return
+                    }
+                    // "Mm-hmm" while Hermes is still working on the question is not more of the
+                    // question. The work goes on undisturbed.
+                    if (talkPhase == Talk.Thinking && busy && !deciding && isFiller(e.str("text"))) {
+                        vlog("only a filler word while Hermes works: ignored")
+                        talkHeard = ""
+                        return
+                    }
+                    // "Stop" while Hermes is still working: the work is stopped, as the stop button
+                    // does. Nothing is sent. Only a plain word for stopping counts here, not "thanks"
+                    // or "okay", which speech recognition also makes out of a rustle.
+                    if (talkPhase == Talk.Thinking && busy && !deciding && firmlyAsksToStop(e.str("text"))) {
+                        vlog("asked to stop while Hermes works: the work is stopped")
+                        talkHeard = ""
+                        carry = ""
+                        Link.speakStop()
+                        streaming = false
+                        stop()
+                        talkPhase = Talk.Listening
+                        return
+                    }
+                    val overAnswer = deciding || (noisyPlace && talkPhase == Talk.Speaking && (audio.isPlaying || talkClip != null))
+                    // In a car, or wherever sounds without words keep coming, speech recognition now
+                    // and then makes a word or two out of noise or out of a rest of the app's own
+                    // voice. Measured in a car: such a phrase is no louder than a real "stop", so
+                    // only its words tell them apart. There, a word or two stops Hermes only when it
+                    // is a word people say to stop somebody.
+                    if (overAnswer && !cutIn && noisyPlace && carry.isBlank() && words(e.str("text")).size <= 2 && !asksToStop(e.str("text"))) {
+                        vlog("a word or two over the answer that does not ask to stop: taken for noise")
+                        wordlessHolds++
+                        if (deciding) carryOn() else talkHeard = ""
+                        return
+                    }
+                    if (overAnswer) {
+                        interrupt()
+                        cutIn = true
+                        wordlessHolds = 0
+                    }
+                    // A word or two spoken over Hermes means "stop", whatever the word was: words spoken
+                    // over the loudspeaker arrive clipped and are often misheard. Hermes falls silent and
+                    // listens, and nothing is sent.
+                    if (cutIn && carry.isBlank() && unheardRest.isNotBlank() && asksToGoOn(e.str("text"))) {
+                        // The answer was held for these words, and they ask for it to go on.
+                        vlog("asked to go on over the answer: reading on, " + unheardRest.length + " letters")
+                        cutIn = false
+                        talkHeard = ""
+                        readOn()
+                        return
+                    }
+                    if (cutIn && carry.isBlank() && (words(e.str("text")).size <= 2 || onlyAsksToStop(e.str("text")))) {
+                        vlog("short cut-in: stopped and listening")
+                        cutIn = false
+                        talkHeard = ""
+                        talkPhase = Talk.Listening
+                        return
+                    }
+                    cutIn = false
+                    // A phrase that began before Hermes started to speak and arrives while it speaks
+                    // was not said over the answer, so the answer was not paused for it. Long after
+                    // the question it is not the rest of the question either: it is the room, or
+                    // speech recognition making words out of a rustle. The answer is read on.
+                    if (!overAnswer && talkPhase == Talk.Speaking && audio.isPlaying && saidAt - askedAt > CONTINUE_WITHIN_MS) {
+                        vlog("words from before the answer began, long after the question: ignored")
+                        talkHeard = ""
+                        return
+                    }
+                    // More words arrived while Hermes was still working on the earlier ones and had not
+                    // said anything yet: they belong together, so the earlier message is taken back.
+                    if (talkPhase == Talk.Thinking && busy && carry.isBlank() && lastSpoken.isNotEmpty()) {
+                        // Only a few seconds after the question: later, the user is no longer finishing
+                        // it. Somebody is talking in the room, and Hermes's work is left alone.
+                        if (saidAt - turnStarted > CONTINUE_WITHIN_MS) {
+                            vlog("words long after the question, while Hermes works: ignored")
+                            talkHeard = ""
+                            return
+                        }
+                        carry = lastSpoken
+                        takeBack()
+                    }
+                    val text = listOf(carry, e.str("text")).filter { it.isNotBlank() }.joinToString(" ")
+                    carry = ""
+                    talkHeard = ""
+                    if (text.isBlank()) {
+                        talkPhase = Talk.Listening
+                    } else if (unheardRest.isNotBlank() && asksToGoOn(text)) {
+                        vlog("asked to go on: reading the rest of the interrupted answer, " + unheardRest.length + " letters")
+                        readOn()
+                    } else if (isPlayCommand(text)) {
+                        vlog("asked by voice for the last audio clip")
+                        talkPhase = Talk.Listening
+                        playClipsInTalk(lastClips)
+                    } else {
+                        lastSpoken = text
+                        askedAt = System.currentTimeMillis()
+                        talkPhase = Talk.Thinking
+                        tellIfModelLoads()
+                        send(text, voice = true)
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- the voice Hermes speaks with ----
+
+    var voiceProvider by mutableStateOf("")
+    var voiceName by mutableStateOf("")
+    var voiceBusy by mutableStateOf(false)
+
+    /** The language Hermes expects to hear in voice conversations; "" when it finds out by itself. */
+    var speechLanguage by mutableStateOf("")
+
+    /**
+     * Sets the language of voice conversations. Hermes is told which language it will hear, and
+     * when its present voice cannot speak that language, it gets one that can.
+     */
+    fun changeSpeechLanguage(code: String) {
+        if (voiceBusy || code == speechLanguage) return
+        viewModelScope.launch {
+            runCatching { Link.setSpeechLanguage(code) }
+                .onSuccess {
+                    speechLanguage = code
+                    val fits = code.isEmpty() || voiceName.contains("Multilingual") || (voiceName.startsWith("$code-") && code != "ru")
+                    if (!fits && voiceProvider == "edge") NATIVE_VOICE[code]?.let { changeVoice(it) }
+                }
+                .onFailure { message = tr("The conversation language could not be changed. %s", it.message.orEmpty()) }
+        }
+    }
+
+    fun loadVoice() {
+        viewModelScope.launch {
+            runCatching { Link.voice() }.onSuccess {
+                voiceProvider = it.first
+                voiceName = it.second
+                speechLanguage = it.third
+            }
+            runCatching { Link.localVoice() }.onSuccess { pcVoice = it }
+        }
+    }
+
+    /** A sentence to try a voice with, in a language that voice can speak. */
+    private fun voiceSample(voice: String): String = when {
+        voice.contains("Multilingual") -> tr("Hello. This is how I sound now.")
+        voice.startsWith("de-") -> "Hallo. So klinge ich jetzt."
+        voice.startsWith("es-") -> "Hola. Así sueno ahora."
+        voice.startsWith("fr-") -> "Bonjour. Voici ma voix maintenant."
+        voice.startsWith("ru-") -> "Привет. Теперь я звучу так."
+        voice.startsWith("uk-") -> "Привіт. Тепер я звучу так."
+        voice.startsWith("zh-") -> "你好。这是我现在的声音。"
+        else -> "Hello. This is how I sound now."
+    }
+
+    /** Changes the voice of Hermes and lets the user hear it. */
+    fun changeVoice(name: String) {
+        val wanted = name.trim()
+        if (wanted.isEmpty() || voiceBusy) return
+        voiceBusy = true
+        viewModelScope.launch {
+            runCatching { Link.setVoice(wanted) }
+                .onSuccess {
+                    voiceName = wanted
+                    if (!talkOn && !busy) {
+                        Link.speakStart()
+                        Link.speakText(voiceSample(wanted))
+                        Link.speakDone()
+                    }
+                }
+                .onFailure { message = tr("The voice could not be changed. %s", it.message.orEmpty()) }
+            voiceBusy = false
+        }
+    }
+
+    fun changeHandsFree(on: Boolean) {
+        handsFree = on
+        prefs.edit().putBoolean("hands_free", on).apply()
+        if (!on) endTalk()
+    }
+
+    // ---- diagnostic recordings ----
+
+    /** Whether hands-free conversations are recorded for diagnosis. Off unless the user switches it on. */
+    var diagRecord by mutableStateOf(prefs.getBoolean("diag_record", false))
+        private set
+    var diagCount by mutableStateOf(0)
+        private set
+    var diagMb by mutableStateOf(0)
+        private set
+    var diagBusy by mutableStateOf(false)
+        private set
+
+    fun changeDiagRecord(on: Boolean) {
+        diagRecord = on
+        prefs.edit().putBoolean("diag_record", on).apply()
+        if (!on) Diag.stop()
+        refreshDiag()
+    }
+
+    fun refreshDiag() {
+        diagCount = Diag.sessions(ctx).size
+        diagMb = ((Diag.size(ctx) + 999_999) / 1_000_000).toInt()
+    }
+
+    fun deleteDiag() {
+        Diag.deleteAll(ctx)
+        refreshDiag()
+    }
+
+    /** Packs the newest recording into one file and hands it to [done], or null if that failed. */
+    fun packLatestDiag(done: (File?) -> Unit) {
+        val session = Diag.sessions(ctx).firstOrNull() ?: return done(null)
+        diagBusy = true
+        viewModelScope.launch {
+            val file = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Diag.zip(ctx, session) }
+            diagBusy = false
+            if (file == null) message = tr("The recording could not be packed.")
+            done(file)
+        }
+    }
+
+    /** What a recording says about the phone and the settings it was made with. */
+    private fun diagInfo(): String {
+        val pack = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0) }.getOrNull()
+        return listOf(
+            "phone: " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + ", Android " + android.os.Build.VERSION.RELEASE,
+            "app: " + pack?.versionName + ", installed " + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(pack?.lastUpdateTime ?: 0L)),
+            "started: " + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", java.util.Locale.US).format(java.util.Date()),
+            "interrupt by speaking: $voiceInterrupt",
+            "Bluetooth hands-free wanted: $btHandsFree, in use: ${audio.callMode}",
+            "speak with the phone's own voice: $speakOnPhone",
+            "a voice from the internet allowed: $onlineVoice",
+            "voice of the PC: " + (pcVoice?.let { if (it.first) it.second.joinToString(",") else "none" } ?: "not asked"),
+            "phone found free of echo before: " + prefs.getBoolean("echo_clean", false),
+            "Hermes's voice: $voiceName ($voiceProvider)",
+            "language of voice conversations: " + speechLanguage.ifEmpty { "automatic" },
+            "pause that ends a turn: $turnGap ms",
+            "listener options: " + listenOptions(),
+            "sound: " + audio.route(),
+            "",
+            "mic.wav is 16000 samples a second. played.wav holds the pieces handed to the loudspeaker one after another;",
+            "played.idx says when each piece was handed over: nanoseconds, place in the file, bytes, samples a second.",
+            "mic.idx says how many bytes of the microphone had arrived at which nanosecond, and whether the app was listening (0) or not (1).",
+        ).joinToString("\n") + "\n"
+    }
+
+    fun changeVoiceInterrupt(on: Boolean) {
+        voiceInterrupt = on
+        prefs.edit().putBoolean("voice_interrupt", on).apply()
+    }
+
+    fun changeTurnGap(ms: Int) {
+        turnGap = ms
+        prefs.edit().putInt("turn_gap", ms).apply()
+        if (talkOn) Link.listenStart(ms, listenOptions())
+    }
+
+    fun toggleSpeakReplies() {
+        speakReplies = !speakReplies
+        prefs.edit().putBoolean("speak_replies", speakReplies).apply()
+        if (!speakReplies) stopSpeaking()
+    }
+
+    /**
+     * Sets how hard Hermes thinks, for this chat and for chats started later. In an open chat the
+     * change applies from the next message on; an answer that is being written keeps its level.
+     */
+    fun changeThinking(level: String, remember: Boolean = true) {
+        if (level == thinking) return
+        val before = thinking
+        thinking = level
+        if (remember) {
+            prefs.edit().putString("thinking", level).apply()
+            thinkingBeforeTalk = null // a choice made by hand during a conversation stays
+        }
+        val sid = sessionId ?: return
+        if (chatKind == ChatKind.Raw) return // the model alone is told with each message
+        viewModelScope.launch {
+            suspend fun send() {
+                val r = hermes(
+                    "session.mutate",
+                    JSONObject().put("session_id", sid).put("request_id", UUID.randomUUID().toString())
+                        .put("expected_revision", revision ?: 0L).put("expected_generation", generation ?: 0L)
+                        .put("operation", "reasoning")
+                        .put("payload", JSONObject().put("effort", if (level.isEmpty()) JSONObject.NULL else level)),
+                    60,
+                )
+                if (!r.isNull("revision")) revision = r.optLong("revision")
+                if (!r.isNull("execution_generation")) generation = r.optLong("execution_generation")
+            }
+            try {
+                try {
+                    send()
+                } catch (e: LinkException) {
+                    // The chat changed since we last looked. Hermes says what the counts are now, so try once more.
+                    val text = e.message.orEmpty()
+                    val rev = Regex("\"revision\":\\s*(\\d+)").find(text)?.groupValues?.get(1)?.toLongOrNull()
+                    val gen = Regex("\"execution_generation\":\\s*(\\d+)").find(text)?.groupValues?.get(1)?.toLongOrNull()
+                    if (rev == null || gen == null) throw e
+                    revision = rev
+                    generation = gen
+                    send()
+                }
+            } catch (e: Exception) {
+                if (sessionId == sid) thinking = before
+                if (remember) prefs.edit().putString("thinking", before).apply()
+                message = tr("The thinking level was not changed: %s", e.message)
+            }
+        }
+    }
+
+    fun changeShowTimes(on: Boolean) {
+        showTimes = on
+        prefs.edit().putBoolean("timestamps", on).apply()
+    }
+
+    fun changeAutoApprove(on: Boolean) {
+        autoApprove = on
+        prefs.edit().putBoolean("auto_approve", on).apply()
+    }
+
+    fun speak(item: AssistantItem) {
+        if (speakingKey == item.key) {
+            stopSpeaking()
+            return
+        }
+        stopSpeaking()
+        val text = speakable(item.text)
+        if (text.isBlank()) return
+        speakingKey = item.key
+        viewModelScope.launch {
+            try {
+                Link.speakMode(speakOnPhone, onlineVoice)
+                val file = Link.speak(text.take(4000), File(ctx.cacheDir, "speech-${item.key}"))
+                if (speakingKey != item.key) return@launch
+                player = MediaPlayer().apply {
+                    setDataSource(file.absolutePath)
+                    setOnCompletionListener { if (speakingKey == item.key) stopSpeaking() }
+                    prepare()
+                    start()
+                }
+            } catch (e: Exception) {
+                if (speakingKey == item.key) speakingKey = null
+                message = tr("Could not read aloud: %s", e.message)
+            }
+        }
+    }
+
+    /** Plays an audio clip Hermes sent, or stops it if it is the one playing. */
+    fun playClip(file: File) {
+        val key = "clip:" + file.absolutePath
+        if (speakingKey == key) {
+            stopSpeaking()
+            return
+        }
+        stopSpeaking()
+        if (!file.exists()) {
+            message = tr("This audio is no longer on the phone. Open the chat again to fetch it.")
+            return
+        }
+        try {
+            player = MediaPlayer().apply {
+                setDataSource(file.absolutePath)
+                setOnCompletionListener { if (speakingKey == key) stopSpeaking() }
+                prepare()
+                start()
+            }
+            speakingKey = key
+        } catch (e: Exception) {
+            message = tr("This audio could not be played.")
+        }
+    }
+
+    fun clipPlaying(file: File) = speakingKey == "clip:" + file.absolutePath
+
+    fun stopSpeaking() {
+        if (audio.isPlaying) {
+            Link.speakStop()
+            audio.stopPlaying()
+        }
+        speakingKey = null
+        player?.let { p -> runCatching { p.stop() }; p.release() }
+        player = null
+    }
+
+    /** What is worth reading aloud: no code listings, no markup signs, no file lines. */
+    private fun speakable(text: String): String =
+        withoutMediaLines(text)
+            .replace(Regex("(?s)```.*?```"), " (code omitted) ")
+            .replace(Regex("[*_#`>|]"), "")
+            .filterNot { isPictureSign(it) }
+            .replace(Regex("\\s+"), " ").trim()
+
+    // ---- notifications ----
+
+    var notify by mutableStateOf(Background.enabled)
+        private set
+
+    fun changeNotify(on: Boolean) {
+        Background.enabled = on
+        notify = on
+    }
+
+    /** True once, the first time a message is sent while notifications are wanted but not yet allowed. */
+    fun shouldAskForNotifications(): Boolean {
+        if (!Background.enabled || Background.canNotify() || prefs.getBoolean("asked_notifications", false)) return false
+        prefs.edit().putBoolean("asked_notifications", true).apply()
+        return true
+    }
+
+    override fun onCleared() {
+        endTalk()
+        Background.uiSession = null
+        Background.onFinishedElsewhere = null
+        stopSpeaking()
+        recorder?.let { runCatching { it.stop() }; it.release() }
+    }
+
+    companion object {
+        private const val MAX_SIDE = 1600
+
+        /** Thinking levels the picker offers, as Hermes names them, with the words shown to the user. */
+        /** The voice Hermes is given when a conversation language is chosen that its voice cannot speak. */
+        val NATIVE_VOICE = mapOf(
+            "en" to "en-US-AriaNeural", "de" to "de-DE-KatjaNeural", "es" to "es-ES-ElviraNeural", "fr" to "fr-FR-DeniseNeural",
+            "ru" to "en-US-AvaMultilingualNeural", "uk" to "uk-UA-PolinaNeural", "zh" to "zh-CN-XiaoxiaoNeural",
+        ) // Russian: the service refuses about every second sentence with its two Russian voices, measured 2026-11; the multilingual ones speak it reliably
+
+        /** Scripts written without spaces between words. */
+        private val UNSPACED = setOf(Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA)
+
+        /** What people say to hear a clip, or to hear it again, in the languages of the app. Lower case, no punctuation. */
+        val PLAY_COMMANDS = listOf(
+            "play it", "play that", "play the audio", "play audio", "play the clip", "play the recording", "play again", "play it again",
+            "включи аудио", "включи запись", "включи ещё раз", "включи еще раз", "проиграй", "воспроизведи", "прослушать ещё раз", "прослушать еще раз",
+            "увімкни аудіо", "увімкни запис", "програй", "відтвори",
+            "spiel es ab", "spiel das ab", "spiel das audio", "abspielen", "spiel es noch einmal",
+            "reprodúcelo", "reproducelo", "reproduce el audio", "reproducir", "pon el audio",
+            "joue l'audio", "lis l'audio", "joue le", "rejoue", "relance l'audio",
+            "播放", "再放一遍", "再播一遍",
+        )
+
+        /** How long after a spoken question more words still count as the rest of that question. */
+        const val CONTINUE_WITHIN_MS = 8000L
+
+        /** Words that ask a speaker to stop or to wait, in the languages of the app. */
+        val STOP_WORDS = setOf(
+            "stop", "wait", "pause", "enough", "quiet", "silence", "thanks", "thank", "okay", "ok", "hey", "hermes", "cancel", "hush", "shh",
+            "стоп", "стой", "хватит", "подожди", "погоди", "пауза", "тихо", "спасибо", "достаточно", "замолчи", "молчи", "отмена", "довольно", "гермес", "окей", "ладно",
+            "зачекай", "досить", "дякую", "годі", "почекай", "тихіше", "мовчи",
+            "stopp", "halt", "warte", "genug", "danke", "ruhe", "still", "abbrechen",
+            "para", "alto", "espera", "basta", "gracias", "silencio", "calla", "vale",
+            "arrête", "arrete", "attends", "assez", "merci", "tais",
+        )
+
+        /** Words that can only mean "stop". "Thanks" and "okay" end an answer too, but are too easily misheard to stop work. */
+        val STOP_FIRM = setOf(
+            "cancel", "enough", "хватит", "стой", "отмена", "достаточно", "замолчи", "довольно", "досить", "годі",
+            "halt", "genug", "abbrechen", "para", "alto", "basta", "assez",
+        )
+
+        /** Beginnings that count as well: "stopped", "stopping", "остановись", "подождите". */
+        val STOP_STEMS = listOf("stop", "стоп", "останов", "подожд", "помолч", "зупин", "почека", "arrêt", "arret", "espér", "esper")
+
+        /** The name of the second Hermes profile on the PC that clean chats run in. */
+        const val CLEAN_PROFILE = "clean"
+
+        /** The largest file that goes to the PC in one piece. */
+        const val MAX_FILE = 25L * 1024 * 1024
+
+        /** How the note about an interrupted answer begins. Hermes reads it; the chat does not show it. */
+        const val VOICE_NOTE = "[Note from the voice app, not said by the user:"
+
+        /**
+         * How a summary begins that Hermes writes in place of the earlier part of a long chat,
+         * when the model's memory is nearly full. Hermes stores it as a message of the user.
+         */
+        const val SUMMARY_NOTE = "[CONTEXT COMPACTION"
+
+        fun isSummary(text: String): Boolean = text.trimStart().startsWith(SUMMARY_NOTE)
+
+        fun withoutVoiceNote(text: String): String =
+            if (text.startsWith(VOICE_NOTE)) text.substringAfter("]", "").trimStart() else text
+
+        /** Words that ask a speaker to carry on, in the languages of the app. */
+        val GO_ON_WORDS = setOf(
+            "continue", "resume", "proceed",
+            "продолжай", "продолжи", "продолжим", "дальше", "далее",
+            "продовжуй", "продовж", "далі",
+            "weiter", "fortfahren",
+            "continúa", "continua", "sigue", "continuar", "adelante",
+            "continuez", "poursuis", "poursuivez",
+        )
+        val GO_ON_STEMS = listOf("continu", "продолж", "продовж", "weiterm", "weiterl")
+        val GO_ON_PHRASES = listOf("go on", "carry on", "keep going", "go ahead", "давай дальше", "читай дальше", "mach weiter")
+
+        /** Small words that come along with "stop" and add nothing to it. */
+        val STOP_COMPANY = setOf("а", "о", "ну", "да", "нет", "всё", "все", "пожалуйста", "oh", "ah", "no", "yes", "please", "you", "it", "that", "thats", "now", "bitte", "por", "favor", "s'il", "plaît")
+
+        val PLAY_MISHEARD = listOf("play", "plate", "plait", "plaid", "blade", "плей", "плэй")
+
+        val FILLERS = setOf(
+            "mm", "mmm", "hmm", "hm", "hmmm", "mhm", "mmhmm", "uh", "um", "uhm", "uhhuh", "huh", "ah", "oh", "eh", "er",
+            "угу", "ага", "эм", "мм", "ммм", "хм", "хмм", "э", "ээ", "а", "о", "ну",
+            "ähm", "äh", "euh", "ben", "嗯", "呃",
+        )
+
+        val LEVELS = listOf("" to "Hermes setting", "none" to "Off", "low" to "Low", "medium" to "Medium", "high" to "High")
+    }
+}
