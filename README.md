@@ -55,7 +55,7 @@ flowchart LR
     end
     C -- "dials out" --> R
     A -- "dials out" --> R
-    C <-. "end-to-end encrypted session" .-> A
+    C -. "end-to-end encrypted session" .-> A
 ```
 
 A phone on a mobile network cannot reach a PC behind a home router, and the PC should not be open to the internet. So both sides dial **out** to a small relay that you control. The relay checks who is who, connects the two and copies bytes. The phone and the PC then set up their own encrypted session **through** it, with keys the relay never holds.
