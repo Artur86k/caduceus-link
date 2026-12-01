@@ -4,7 +4,7 @@ Caduceus Link lets you talk to an AI agent that runs on your own computer from y
 
 This document describes every layer, from the language model on the PC to the app on the phone, and how they fit together. It is written for people who want to run, review or change the software.
 
-Version described: 0.1.1.
+Version described: 0.1.2.
 
 ---
 
@@ -198,7 +198,7 @@ internal/
   core/                everything the phone does that is not a screen (see section 6)
   bridge/              the single doorway between the screens and the core
   ws/                  a small WebSocket client that runs over any connection
-  desktop/             Caduceus Link Desktop: local control page, tray icon, autostart, relay installer over SSH
+  desktop/             Caduceus Link Desktop: local control page, tray icon, autostart, relay installer over SSH (Windows parts in *_windows.go, Linux parts in linux.go and tray_linux.py)
   aec/                 optional echo canceller (SpeexDSP), off by default
   e2etest/             tests that run relay, agent and client against a stand-in Hermes
 android/               the app (Kotlin, Jetpack Compose) and the script that builds the native library
@@ -439,6 +439,7 @@ Caduceus Link Desktop is the PC agent with a control window:
 - The window has five parts: Overview, Phones, Relay, Preferences, Log and about. Every setting has a short instruction under it, which one button hides or shows.
 - Its icons are made from one picture: the tray icon, the window icon, and `caduceus.ico`, which `llvm-windres` turns into the `.syso` file that gives the program file its icon.
 - It lives in the system tray and can start with Windows.
+- On Linux the same is done with what a desktop installation has. A menu entry (from the package, or written for the user when the program runs unpacked) and the window class `caduceus-link-desktop` give the window its own icon in the dock, although a Chromium-type browser draws it. The icon in the top bar is a StatusNotifierItem with a two-line menu, served over D-Bus by a small Python helper kept inside the program. Starting at login is a file in `~/.config/autostart`. Messages and the file dialog are `zenity`. Each of these is left out quietly where its tool is missing.
 - It lets a phone talk to the model alone. For a chat of the kind "model only" the app sends the whole conversation to `POST /caduceus/model/chat`. The agent answers this itself: it finds the model server in Hermes's settings and, only if that server is on the same PC, passes the conversation on and streams the answer back. Hermes never sees such a chat, and it is kept on the phone only.
 - It wakes the language model early. When the app is opened on a phone, it sends `POST /caduceus/wake`, which the agent answers itself and never passes to Hermes. The agent reads from Hermes's settings which model server Hermes uses and, only if that server is on the same PC, asks it for a single word, which makes it load the model. The phone is told how long that took; while it is still loading, the app shows this and says it aloud.
 

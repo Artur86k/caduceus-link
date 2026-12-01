@@ -55,6 +55,13 @@ Full instructions, the source and the licence: https://github.com/Artur86k/caduc
 EOF
 ( cd "$OUT/desktop" && python -I -m zipfile -c "../caduceus-link-desktop-$V-windows-x64.zip" caduceus-desktop.exe relay README.txt LICENSE NOTICE )
 
+echo "== Caduceus Link Desktop for Linux"
+for arch in amd64 arm64; do
+  GOOS=linux GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$OUT/linux-$arch/caduceus-desktop" ./cmd/caduceus-desktop
+  python -I tools/mkdeb.py "$V" $arch "$OUT/linux-$arch/caduceus-desktop" "$OUT/desktop/relay/caduceus-linux-$arch" "$OUT/desktop/relay" "$OUT"
+  rm -rf "$OUT/linux-$arch"
+done
+
 if [ "$1" != "--no-app" ]; then
   echo "== app for Android"
   bash android/build-native.sh arm64-v8a

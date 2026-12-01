@@ -7,6 +7,12 @@ import (
 	"runtime"
 )
 
+// WindowTitle is the title of the program's window: the <title> of ui.html.
+const WindowTitle = "Caduceus Link Desktop"
+
+// AppID names the program to a Linux desktop: its menu entry, its icon and the class of its window.
+const AppID = "caduceus-link-desktop"
+
 // browsers lists programs that can show a page as a standalone window, most likely first.
 func browsers() []string {
 	var out []string
@@ -45,8 +51,13 @@ func OpenWindow(url, dataDir string) error {
 		if _, err := os.Stat(exe); err != nil {
 			continue
 		}
-		cmd := exec.Command(exe, "--app="+url, "--user-data-dir="+profile, "--window-size=940,760",
-			"--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-extensions")
+		args := []string{"--app=" + url, "--user-data-dir=" + profile, "--window-size=940,760",
+			"--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-extensions"}
+		if runtime.GOOS == "linux" {
+			// With a class of its own the window belongs to the program's menu entry, not to the browser's.
+			args = append(args, "--class="+AppID)
+		}
+		cmd := exec.Command(exe, args...)
 		if err := cmd.Start(); err == nil {
 			go cmd.Wait()
 			return nil

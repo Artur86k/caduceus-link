@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	version = "0.1.1"
+	version = "0.1.2"
 	title   = "Caduceus Link Desktop"
 )
 
@@ -69,6 +69,7 @@ func main() {
 	defer app.Stop()
 	// Keep "start with Windows" pointing at this program if it was moved or renamed.
 	desktop.RefreshAutostart(*dir)
+	desktop.RegisterApp(*dir, *dir == agent.DefaultDir())
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt)

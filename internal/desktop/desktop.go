@@ -22,10 +22,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"rsc.io/qr"
@@ -121,6 +123,7 @@ type App struct {
 	failure string // why the agent could not start
 	job     *sshJob
 
+	picking    atomic.Bool // the dialog for choosing a file is open
 	hermesMu   sync.Mutex
 	hermesAt   time.Time
 	hermesAddr string
@@ -250,6 +253,7 @@ func (a *App) Start() (string, error) {
 	mux.HandleFunc("/api/ssh/install", a.guard(a.handleSSHInstall))
 	mux.HandleFunc("/api/ssh/job", a.guard(a.handleSSHJob))
 	mux.HandleFunc("/api/manual", a.guard(a.handleManual))
+	mux.HandleFunc("/api/pick/key", a.guard(a.handlePickKey))
 	a.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go a.srv.Serve(ln)
 
@@ -424,7 +428,7 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 
 	out := map[string]any{
-		"version": a.Version, "setup": a.store.Exists(), "paused": prefs.Paused, "failure": failure, "host": hostName(),
+		"version": a.Version, "os": runtime.GOOS, "setup": a.store.Exists(), "paused": prefs.Paused, "failure": failure, "host": hostName(),
 		"prefs": map[string]any{"pair_minutes": prefs.PairMinutes, "autostart": autostartEnabled(), "autostart_supported": autostartSupported},
 		"log":   a.ring.tail(40),
 	}
@@ -548,6 +552,34 @@ func (a *App) handlePairStart(w http.ResponseWriter, r *http.Request) {
 	a.refreshAgent()
 	a.log.Info("pairing code shown", "valid_minutes", minutes)
 	reply(w, map[string]any{"code": code, "svg": svg, "expires": expires.Unix()})
+}
+
+// handlePickKey shows the dialog for choosing the SSH key file and answers with its path, or with
+// an empty path when the dialog was closed. Only one dialog is open at a time.
+func (a *App) handlePickKey(w http.ResponseWriter, r *http.Request) {
+	var in struct{}
+	if err := body(r, &in); err != nil {
+		fail(w, err)
+		return
+	}
+	if !a.picking.CompareAndSwap(false, true) {
+		fail(w, errors.New("the dialog for choosing the file is already open"))
+		return
+	}
+	defer a.picking.Store(false)
+	start := ""
+	if home, err := os.UserHomeDir(); err == nil {
+		start = home
+		if st, err := os.Stat(filepath.Join(home, ".ssh")); err == nil && st.IsDir() {
+			start = filepath.Join(home, ".ssh")
+		}
+	}
+	p, err := PickFile("Choose the private key file", start)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, map[string]string{"path": p})
 }
 
 // refreshAgent lets the running agent take over, at once, settings this window has just changed.

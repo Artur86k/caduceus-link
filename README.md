@@ -12,7 +12,7 @@ Caduceus Link is a private link between an Android phone and [Hermes Agent](http
 
 There are no accounts, no passwords and no service of ours in between. The only server is your own.
 
-> **State.** This is version 0.1.1, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
+> **State.** This is version 0.1.2, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
 
 ---
 
@@ -212,13 +212,13 @@ flowchart LR
 
 | | |
 |---|---|
-| **PC** | Windows 10 or 11, with [Hermes Agent](https://github.com/NousResearch/hermes-agent) installed and working: it answers you in its own window before you add the phone. Tested with Hermes 0.23. A web browser for the program's window: Edge, Chrome, Chromium or Brave |
+| **PC** | Windows 10 or 11, or Linux with a desktop (tried on Ubuntu 24.04), with [Hermes Agent](https://github.com/NousResearch/hermes-agent) installed and working: it answers you in its own window before you add the phone. Tested with Hermes 0.23. A web browser for the program's window: Edge, Chrome, Chromium or Brave |
 | **Server** | Any small Linux server with a public address and one free TCP port (default 47900). The relay is a single file and uses a few megabytes of memory |
 | **Phone** | Android 8 or newer |
 | **Optional** | Python 3.10 or newer with Piper, and `ffmpeg`, for [the voice made on the PC](#5-optional-the-voice-made-on-the-pc) |
 | **To build** | Go 1.24 or newer. For the app also: JDK 17, the Android SDK (platform 36) and the Android NDK |
 
-Caduceus Link Desktop has its tray icon and autostart on Windows only. The agent without a window, `caduceus agent run`, is plain Go and builds on Linux and macOS, but has been run on Windows only.
+Caduceus Link Desktop runs on Windows and on Linux desktops. The agent without a window, `caduceus agent run`, is plain Go and also builds on macOS, where it has not been run.
 
 ---
 
@@ -229,6 +229,8 @@ The [Releases](../../releases) page has these files. `VERSION` stands for the nu
 | File | For |
 |---|---|
 | `caduceus-link-desktop-VERSION-windows-x64.zip` | The PC. Caduceus Link Desktop, and in the folder `relay` the relay for Linux servers, which Desktop can install for you |
+| `caduceus-link-desktop_VERSION_amd64.deb`, `..._arm64.deb` | A Linux PC with Debian, Ubuntu or a relative. The same program, the command line and the relay for servers |
+| `caduceus-link-desktop-VERSION-linux-amd64.tar.gz`, `...-arm64.tar.gz` | A Linux PC of any other kind: the same files, unpacked by hand |
 | `caduceus-link-VERSION-android-arm64.apk` | The phone |
 | `caduceus-link-relay-VERSION-linux-amd64`, `...-linux-arm64` | The server, only when you install the relay by hand and without the zip |
 | `caduceus-VERSION-windows-x64.exe` | The command line: an agent without a window, and a test client |
@@ -241,6 +243,19 @@ The [Releases](../../releases) page has these files. `VERSION` stands for the nu
 3. Go on with [Set up](#set-up).
 
 Nothing is installed into Windows: there is no installer and no administrator right is needed. The settings, this PC's key and the list of paired phones are kept in `%AppData%\caduceus`. The program listens on this PC only, so the Windows firewall does not ask.
+
+**On a Linux PC**
+
+```sh
+sudo apt install ./caduceus-link-desktop_VERSION_amd64.deb
+```
+
+Then start **Caduceus Link Desktop** from the menu of your desktop. Without the package, unpack the `.tar.gz` anywhere and start `./caduceus-desktop`; it adds itself to the menu, for your user only.
+
+- The window is drawn by a Chromium-type browser: Chrome, Chromium, Edge or Brave. With only Firefox the page opens as an ordinary tab.
+- The icon in the top bar needs a desktop that shows such icons. Ubuntu does; plain GNOME needs the extension "AppIndicator and KStatusNotifierItem Support". Without the icon the program still runs: start it again to get the window back, and stop it with **Quit** in the window.
+- Messages and the dialog for choosing a file use `zenity`, the icon uses `python3-gi`. Ubuntu has both; the package recommends them.
+- Settings are kept in `~/.config/caduceus`.
 
 **On the phone**
 
@@ -281,7 +296,7 @@ cd android
 
 `android/build-native.sh` finds the NDK through `ANDROID_NDK_HOME`, or the newest one under the Android SDK. Gradle finds the SDK through `android/local.properties` (`sdk.dir=...`) or `ANDROID_HOME`.
 
-Everything a release hands out is built in one go with `bash tools/release.sh`: the zip for the PC with the relay inside, the relay files, the command line and the app, with their checksums, in `dist/`.
+Everything a release hands out is built in one go with `bash tools/release.sh`: the zip for a Windows PC with the relay inside, the packages for a Linux PC, the relay files, the command line and the app, with their checksums, in `dist/`.
 
 A small build to hand out, signed with your own key:
 
@@ -458,6 +473,7 @@ flowchart TB
 ## Known limits
 
 - An early version. Run on a few Android phones, Android 8 to 17, with one PC and one relay.
+- On Linux it has been tried on one system only: Ubuntu 24.04 with an X11 session. A Wayland session and other desktops are untried.
 - The programs are not code-signed, and there is no installer. The app is signed with a development key in this version; a later one signed with another key cannot be installed over it.
 - Voice interruption needs a phone that removes its own echo. Others fall back to tapping.
 - Words spoken over Hermes's voice are often misheard. An interruption stops Hermes reliably; a whole sentence spoken over it may not be understood.

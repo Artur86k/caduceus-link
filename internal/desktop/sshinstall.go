@@ -400,6 +400,7 @@ func relayBinary(arch string) (string, error) {
 	if wd, err := os.Getwd(); err == nil {
 		dirs = append(dirs, wd, filepath.Join(wd, "bin"))
 	}
+	dirs = append(dirs, "/usr/share/caduceus-link/relay") // where the Linux package puts it
 	for _, d := range dirs {
 		if p := filepath.Join(d, name); fileExists(p) {
 			return p, nil

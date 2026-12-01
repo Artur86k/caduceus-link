@@ -176,8 +176,11 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
         </div>
         <div id="auth-key" class="hide">
           <label for="ssh-key">Path of the private key file on this PC</label>
-          <input type="text" id="ssh-key" placeholder="C:\Users\you\.ssh\id_ed25519" spellcheck="false">
-          <div class="help">The full path of your private key: the file without .pub at the end. It must be in OpenSSH format. A PuTTY .ppk file has to be exported from PuTTYgen first (Conversions, Export OpenSSH key).</div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input type="text" id="ssh-key" placeholder="C:\Users\you\.ssh\id_ed25519" spellcheck="false" style="flex:1;min-width:0">
+            <button type="button" id="ssh-key-browse" style="white-space:nowrap">Browse…</button>
+          </div>
+          <div class="help">Choose the file with <b>Browse</b>, or type the full path of your private key: the file without .pub at the end. It must be in OpenSSH format. A PuTTY .ppk file has to be exported from PuTTYgen first (Conversions, Export OpenSSH key).</div>
           <label for="ssh-passphrase">Passphrase of the key, if it has one</label>
           <input type="password" id="ssh-passphrase" autocomplete="off">
           <div class="help">Fill in only if the key file is protected by a passphrase. Leave empty otherwise. It is never saved.</div>
@@ -349,10 +352,10 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
           </div>
           <div class="setting" id="autostart-row">
             <div class="row">
-              <div class="grow"><b>Start with Windows</b><div class="sub">Runs in the background next to the clock, so the phone can reach Hermes whenever the PC is on.</div></div>
+              <div class="grow"><b id="autostart-title">Start with Windows</b><div class="sub" id="autostart-sub">Runs in the background next to the clock, so the phone can reach Hermes whenever the PC is on.</div></div>
               <div class="switch"><input type="checkbox" id="autostart"><span></span></div>
             </div>
-            <div class="help">On: Caduceus Link Desktop starts when you sign in to Windows and shows only its icon next to the clock; click the icon to open this window. Off: you start it yourself. Caduceus Link Desktop starts Hermes when Hermes is not running, so nothing else has to be opened.</div>
+            <div class="help" id="autostart-help">On: Caduceus Link Desktop starts when you sign in to Windows and shows only its icon next to the clock; click the icon to open this window. Off: you start it yourself. Caduceus Link Desktop starts Hermes when Hermes is not running, so nothing else has to be opened.</div>
           </div>
           <div class="setting">
             <div class="row">
@@ -385,7 +388,7 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
           <h2>About</h2>
           <div class="sub" id="version"></div>
           <p style="margin-top:12px"><button id="quit">Quit Caduceus Link Desktop</button></p>
-          <div class="help">Closing this window does not stop Caduceus Link Desktop: it keeps running next to the clock so phones can connect. <b>Quit Caduceus Link Desktop</b> stops it completely until you start it again.</div>
+          <div class="help" id="quit-help">Closing this window does not stop Caduceus Link Desktop: it keeps running next to the clock so phones can connect. <b>Quit Caduceus Link Desktop</b> stops it completely until you start it again.</div>
         </div>
       </section>
     </div>
@@ -490,6 +493,15 @@ function authChanged() {
 }
 document.querySelectorAll("input[name=auth]").forEach(r => r.addEventListener("change", () => { touched.sshAuth = true; authChanged(); }));
 for (const id of ["ssh-host", "ssh-port", "ssh-user", "ssh-key"]) $(id).addEventListener("input", () => { touched[id] = true; });
+$("ssh-key-browse").addEventListener("click", async e => {
+  setError("ssh-error");
+  busy(e.target, true, "Choose the file…");
+  try {
+    const r = await api("/api/pick/key", {});
+    if (r.path) { $("ssh-key").value = r.path; touched["ssh-key"] = true; }
+  } catch (err) { setError("ssh-error", err); }
+  busy(e.target, false, "Browse…");
+});
 
 $("ssh-next").addEventListener("click", async e => {
   setError("ssh-error");
@@ -672,6 +684,7 @@ function fillSSH(s) {
   }
 }
 
+let wordsForLinux = false;
 function render(s) {
   state = s;
   show("setup", !s.setup); show("home", !!s.setup);
@@ -734,6 +747,14 @@ function render(s) {
   if (!touched.name && document.activeElement !== $("pcname")) $("pcname").value = s.name || "";
   renderVoice(s.voice);
   show("autostart-row", s.prefs.autostart_supported);
+  if (s.os === "linux" && !wordsForLinux) {
+    // The same settings, in the words of a Linux desktop.
+    wordsForLinux = true;
+    $("autostart-title").textContent = "Start when I log in";
+    $("autostart-sub").textContent = "Runs in the background with its icon in the top bar, so the phone can reach Hermes whenever the PC is on.";
+    $("autostart-help").textContent = "On: Caduceus Link Desktop starts when you log in and shows only its icon in the top bar; choose Open there to see this window. Off: you start it yourself. Caduceus Link Desktop starts Hermes when Hermes is not running, so nothing else has to be opened.";
+    $("quit-help").textContent = "Closing this window does not stop Caduceus Link Desktop: it keeps running, with its icon in the top bar, so phones can connect. Quit Caduceus Link Desktop stops it completely until you start it again. If your desktop shows no such icon, start the program again to get this window back.";
+  }
   $("autostart").checked = !!s.prefs.autostart;
   if (document.activeElement !== $("pairmin")) $("pairmin").value = s.prefs.pair_minutes;
   $("relay-addr").textContent = r.addr || "";
@@ -745,7 +766,7 @@ function render(s) {
 
 async function refresh() {
   try { render(await api("/api/state")); $("tagline").textContent = "Your phone's private line to Hermes on this PC"; }
-  catch (err) { $("tagline").textContent = "Caduceus Link Desktop is not running. Start caduceus-desktop.exe again."; }
+  catch (err) { $("tagline").textContent = "Caduceus Link Desktop is not running. Start the program again."; }
 }
 $("pcname1").addEventListener("input", () => { touched.n1 = true; });
 go("menu");
