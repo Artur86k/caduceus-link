@@ -775,6 +775,23 @@ function render(s) {
   if (atEnd) log.scrollTop = log.scrollHeight;
 }
 
+// The window is the program's face, not a browser. Keys and menus that belong to a browser would
+// only break it: a reload, going "back", printing or the page's source have no use here.
+window.addEventListener("keydown", e => {
+  const k = e.key, mod = e.ctrlKey || e.metaKey;
+  const browserKey = k === "F5" || k === "F12" || k === "BrowserRefresh" || k === "BrowserBack" || k === "BrowserForward" ||
+    (mod && ["r", "R", "p", "P", "s", "S", "u", "U"].includes(k)) ||
+    (mod && e.shiftKey && ["i", "I", "j", "J", "c", "C"].includes(k)) ||
+    (e.altKey && (k === "ArrowLeft" || k === "ArrowRight"));
+  if (browserKey) { e.preventDefault(); e.stopPropagation(); }
+}, true);
+window.addEventListener("contextmenu", e => {
+  // The browser's own menu stays where it is useful: in text fields, and on text that can be copied.
+  const t = e.target;
+  const field = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement;
+  if (!field && String(window.getSelection()) === "") e.preventDefault();
+});
+
 async function refresh() {
   try { render(await api("/api/state")); $("tagline").textContent = "Your phone's private line to Hermes on this PC"; }
   catch (err) { $("tagline").textContent = "Caduceus Link Desktop is not running. Start the program again."; }

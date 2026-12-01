@@ -97,7 +97,13 @@ fun SessionsScreen(model: AppModel, onBack: () -> Unit, onOpen: (SessionRow) -> 
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.align(Alignment.Center),
                 )
-                else -> LazyColumn(Modifier.fillMaxSize()) {
+                else -> {
+                  // A chat that became the newest goes in above the row that was first. Without this the
+                  // list stays where it was, and the newest chat sits out of sight above its top edge.
+                  val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+                  val newest = model.sessions.firstOrNull()?.id
+                  androidx.compose.runtime.LaunchedEffect(newest) { listState.scrollToItem(0) }
+                  LazyColumn(Modifier.fillMaxSize(), state = listState) {
                     items(model.sessions, key = { it.id }) { row ->
                         Column(
                             Modifier.fillMaxWidth()
@@ -145,6 +151,7 @@ fun SessionsScreen(model: AppModel, onBack: () -> Unit, onOpen: (SessionRow) -> 
                             textAlign = TextAlign.Center,
                         )
                     }
+                  }
                 }
             }
           }
@@ -657,5 +664,5 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
 }
 
 object BuildInfo {
-    const val VERSION = "0.1.3"
+    const val VERSION = "0.1.4"
 }

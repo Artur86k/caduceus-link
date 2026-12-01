@@ -117,11 +117,13 @@ func encodeLink(prefix string, v any) string {
 }
 
 func decodeLink(prefix, s string, v any) error {
-	s = strings.TrimSpace(s)
-	if !strings.HasPrefix(s, prefix) {
+	// A code that was typed or pasted may have picked up line breaks, and a phone's keyboard likes
+	// to make its first letter a capital. Neither changes what the code says.
+	s = strings.Join(strings.Fields(s), "")
+	if len(s) < len(prefix) || !strings.EqualFold(s[:len(prefix)], prefix) {
 		return errors.New("this does not look like a " + strings.TrimSuffix(prefix, ":") + " code")
 	}
-	b, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(s, prefix))
+	b, err := base64.RawURLEncoding.DecodeString(s[len(prefix):])
 	if err != nil {
 		return errors.New("code is damaged")
 	}

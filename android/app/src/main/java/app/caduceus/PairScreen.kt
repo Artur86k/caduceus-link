@@ -119,6 +119,12 @@ fun PairScreen(model: AppModel, scanned: String, onScannedUsed: () -> Unit, onSc
                 value = typed,
                 onValueChange = { typed = it },
                 placeholder = { Text("cad-pair:...") },
+                // A code is not a sentence: no capital first letter, no corrections.
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None,
+                    autoCorrectEnabled = false,
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii,
+                ),
                 maxLines = 4,
                 modifier = Modifier.fillMaxWidth(),
             )

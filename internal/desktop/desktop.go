@@ -43,6 +43,7 @@ const (
 	cookieName = "caduceus_window"
 	prefsFile  = "desktop.json"
 	runFile    = "desktop.run"
+	windowFile = "window.json" // the window's address and key, kept between starts
 )
 
 // Prefs are the settings of the window itself. The agent's own settings stay in agent.json.
@@ -124,6 +125,7 @@ type App struct {
 	job     *sshJob
 
 	picking    atomic.Bool // the dialog for choosing a file is open
+	lastPort   int         // the port the window had at the last start, 0 when unknown
 	hermesMu   sync.Mutex
 	hermesAt   time.Time
 	hermesAddr string
@@ -150,6 +152,16 @@ func New(dir, version string) (*App, error) {
 	}
 	if a.prefs.PairMinutes < 1 || a.prefs.PairMinutes > 60 {
 		a.prefs.PairMinutes = 10
+	}
+	// The window's address and key are kept from one start to the next: a window that was left open
+	// then works again by itself after the program was restarted or updated.
+	var kept struct {
+		Port  int    `json:"port"`
+		Token string `json:"token"`
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, windowFile)); err == nil && json.Unmarshal(b, &kept) == nil && len(kept.Token) == 48 {
+		a.token, a.lastPort = kept.Token, kept.Port
+		return a, nil
 	}
 	var t [24]byte
 	if _, err := rand.Read(t[:]); err != nil {
@@ -229,9 +241,15 @@ func (a *App) checkHermes(ag *agent.Agent) (addr, problem string, known bool) {
 
 // Start begins serving the window and starts the agent. It returns the address to open.
 func (a *App) Start() (string, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return "", err
+	var ln net.Listener
+	var err error
+	if a.lastPort > 0 && a.lastPort < 65536 {
+		ln, err = net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(a.lastPort))
+	}
+	if ln == nil { // the first start, or another program has taken the address since
+		if ln, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
+			return "", err
+		}
 	}
 	a.ln = ln
 	mux := http.NewServeMux()
@@ -259,6 +277,8 @@ func (a *App) Start() (string, error) {
 
 	run, _ := json.Marshal(map[string]any{"port": a.port(), "token": a.token, "pid": os.Getpid()})
 	os.WriteFile(filepath.Join(a.Dir, runFile), run, 0o600)
+	keep, _ := json.Marshal(map[string]any{"port": a.port(), "token": a.token})
+	os.WriteFile(filepath.Join(a.Dir, windowFile), keep, 0o600)
 
 	a.log.Info("Caduceus Link Desktop started", "version", a.Version)
 	a.startAgent()
