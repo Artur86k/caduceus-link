@@ -359,7 +359,11 @@ class VoiceAudio(private val context: Context) {
 
     private var watchingDevices = false
 
-    /** Notes in the trace whenever something is plugged in or connected, such as a car. */
+    /** Runs whenever something is plugged in, connected or taken away, such as a car. */
+    @Volatile
+    var onDevicesChanged: (() -> Unit)? = null
+
+    /** Watches for things being plugged in or connected, such as a car, and notes them in the trace. */
     private fun watchDevices() {
         if (watchingDevices) return
         watchingDevices = true
@@ -367,10 +371,12 @@ class VoiceAudio(private val context: Context) {
             manager.registerAudioDeviceCallback(object : AudioDeviceCallback() {
                 override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) {
                     if (Diag.on) Diag.log("audio devices added: " + route())
+                    onDevicesChanged?.invoke()
                 }
 
                 override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) {
                     if (Diag.on) Diag.log("audio devices removed: " + route())
+                    onDevicesChanged?.invoke()
                 }
             }, null)
         }
@@ -761,6 +767,9 @@ class VoiceAudio(private val context: Context) {
             manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
         }
     }.getOrNull()
+
+    /** There is a Bluetooth hands-free connection that a conversation could use. */
+    fun handsFreeThere(): Boolean = handsFreeDevice() != null
 
     /** Called before a conversation opens the microphone. Takes the hands-free connection if there is one and it is wanted. */
     fun enterConversation() {

@@ -12,7 +12,7 @@ Caduceus Link is a private link between an Android phone and [Hermes Agent](http
 
 There are no accounts, no passwords and no service of ours in between. The only server is your own.
 
-> **State.** This is version 0.1.0, the first one handed out. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
+> **State.** This is version 0.1.1, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
 
 ---
 
@@ -97,6 +97,7 @@ sequenceDiagram
 - **Send pictures and files.** Pictures are shrunk on the phone. Text files, PDFs and anything else go to Hermes as attachments, up to 25 MB each.
 - **Receive pictures and audio** that Hermes produced, and save them on the phone.
 - **Talk hands-free.** The phone hears when you start and stop speaking, the PC turns speech into text, and the answer is read aloud while it is still being written. You can interrupt by voice.
+- **Talk in the car.** With the phone connected to a car or a headset over Bluetooth, a conversation uses the hands-free connection, as a phone call does: the car's own microphone and its echo removal. A conversation that is already running moves over when the car connects, and back when it goes. A setting switches this off.
 - **Choose the model per chat.** A tap on the chat's title lists the models Hermes offers, marked local or cloud.
 - **Choose the kind of chat**: with Hermes's memory, without it, straight to the model, or temporary. See [Kinds of chat](#kinds-of-chat).
 - **Use several PCs.** One phone can be paired with more than one PC, each with its own Hermes. You pick the PC in the settings or above the list of chats. Each PC has its own key, chats and models.

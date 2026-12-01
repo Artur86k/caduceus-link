@@ -346,6 +346,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         // Over Bluetooth hands-free the car removes the echo, whatever was found out about the phone itself.
         a.closeMicWhilePhoneSpeaks = { talkOn && !((a.callMode || prefs.getBoolean("echo_clean", false)) && voiceInterrupt) }
         a.wantHandsFree = { btHandsFree }
+        a.onDevicesChanged = { followDevices() }
         a.onUnspeakable = {
             // Said once per answer, not once per sentence.
             viewModelScope.launch {
@@ -2381,10 +2382,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (!maySend()) return
         stopSpeaking()
         audio.enterConversation()
-        // To be interrupted by voice, the app must not hear itself. The phone's "voice communication"
-        // microphone takes care of that: the phone knows exactly what its loudspeaker plays.
-        audio.micSource = tuning()?.optString("mic_source", "").orEmpty().ifEmpty { if (voiceInterrupt) "communication" else "recognition" }
-        if (audio.callMode) audio.micSource = "communication"
+        pickMic()
         // A conversation that was ended while the microphone was closed for an answer must not
         // leave it closed: the next conversation would hear nothing at all.
         audio.muted = false
@@ -2414,9 +2412,50 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         warmUp()
     }
 
+    /** Chooses the microphone for the sound path the conversation has now. */
+    private fun pickMic() {
+        // To be interrupted by voice, the app must not hear itself. The phone's "voice communication"
+        // microphone takes care of that: the phone knows exactly what its loudspeaker plays.
+        audio.micSource = tuning()?.optString("mic_source", "").orEmpty().ifEmpty { if (voiceInterrupt) "communication" else "recognition" }
+        if (audio.callMode) audio.micSource = "communication"
+    }
+
+    private var following: kotlinx.coroutines.Job? = null
+
+    /**
+     * A car or a headset connected, or went away, while a conversation runs. The conversation moves
+     * over to the Bluetooth hands-free connection, or back from it: when it started the car was
+     * not there yet, and on the music connection the phone's microphone hears the car's loudspeakers.
+     */
+    private fun followDevices() {
+        if (!talkOn) return
+        following?.cancel()
+        following = viewModelScope.launch {
+            kotlinx.coroutines.delay(1500) // a car brings its connections one after another
+            // Not in the middle of an answer or of a phrase: an answer keeps the sound path it began with.
+            while (talkOn && (talkPhase != Talk.Listening || audio.isPlaying)) kotlinx.coroutines.delay(300)
+            if (!talkOn || (btHandsFree && audio.handsFreeThere()) == audio.callMode) return@launch
+            Link.listenStop()
+            audio.stopListening()
+            audio.leaveConversation()
+            audio.enterConversation()
+            pickMic()
+            audio.muted = false
+            if (!audio.startListening(16000)) {
+                endTalk()
+                message = tr("The microphone could not be started.")
+                return@launch
+            }
+            echoLeaks = !audio.callMode && speakOnPhone && !prefs.getBoolean("echo_clean", false)
+            Link.listenStart(turnGap, listenOptions())
+            if (Diag.on) Diag.log("the conversation moved: Bluetooth hands-free in use: ${audio.callMode}; " + audio.route())
+        }
+    }
+
     fun endTalk() {
         if (!talkOn) return
         talkOn = false
+        following?.cancel()
         deciding = false
         Link.listenStop()
         Link.speakStop()
