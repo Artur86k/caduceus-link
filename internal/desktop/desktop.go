@@ -1,4 +1,4 @@
-// Package desktop is Caduceus Desktop: the PC agent with a control window.
+// Package desktop is Caduceus Link Desktop: the PC agent with a control window.
 //
 // The window is a page this program serves to this PC only. It is opened as a standalone window
 // without browser controls. Nothing in it comes from the internet, and nobody but the logged-in
@@ -100,7 +100,7 @@ func (j *sshJob) say(s string) {
 	j.mu.Unlock()
 }
 
-// App is one running Caduceus Desktop.
+// App is one running Caduceus Link Desktop.
 type App struct {
 	Dir     string
 	Version string
@@ -256,7 +256,7 @@ func (a *App) Start() (string, error) {
 	run, _ := json.Marshal(map[string]any{"port": a.port(), "token": a.token, "pid": os.Getpid()})
 	os.WriteFile(filepath.Join(a.Dir, runFile), run, 0o600)
 
-	a.log.Info("Caduceus Desktop started", "version", a.Version)
+	a.log.Info("Caduceus Link Desktop started", "version", a.Version)
 	a.startAgent()
 	return a.WindowURL(), nil
 }
@@ -285,26 +285,40 @@ func (a *App) Stop() {
 
 // AlreadyRunning asks an instance that is already running for this folder to show its window.
 func AlreadyRunning(dir string) bool {
+	running, _ := Running(dir)
+	return running
+}
+
+// Running does what AlreadyRunning does and also tells which version the running instance is, so
+// that someone who starts a newer program learns that the older one has to be closed first.
+func Running(dir string) (bool, string) {
 	b, err := os.ReadFile(filepath.Join(dir, runFile))
 	if err != nil {
-		return false
+		return false, ""
 	}
 	var r struct {
 		Port  int    `json:"port"`
 		Token string `json:"token"`
 	}
 	if json.Unmarshal(b, &r) != nil || r.Port == 0 {
-		return false
+		return false, ""
 	}
 	req, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/state?show=1", r.Port), nil)
 	req.AddCookie(&http.Cookie{Name: cookieName, Value: r.Token})
 	req.Header.Set("X-Caduceus", "1")
 	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
 	if err != nil {
-		return false
+		return false, ""
 	}
-	resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false, ""
+	}
+	var st struct {
+		Version string `json:"version"`
+	}
+	json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&st)
+	return true, st.Version
 }
 
 func (a *App) hostOK(r *http.Request) bool {
@@ -531,8 +545,19 @@ func (a *App) handlePairStart(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	a.refreshAgent()
 	a.log.Info("pairing code shown", "valid_minutes", minutes)
 	reply(w, map[string]any{"code": code, "svg": svg, "expires": expires.Unix()})
+}
+
+// refreshAgent lets the running agent take over, at once, settings this window has just changed.
+func (a *App) refreshAgent() {
+	a.mu.Lock()
+	ag := a.ag
+	a.mu.Unlock()
+	if ag != nil {
+		ag.Refresh()
+	}
 }
 
 func (a *App) handlePairStop(w http.ResponseWriter, r *http.Request) {
@@ -545,6 +570,7 @@ func (a *App) handlePairStop(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	a.refreshAgent()
 	reply(w, map[string]bool{"ok": true})
 }
 
@@ -576,6 +602,7 @@ func (a *App) handleRemove(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	a.refreshAgent()
 	a.log.Info("removed a phone", "phone", in.ID)
 	reply(w, map[string]bool{"ok": true})
 }

@@ -22,7 +22,7 @@ import (
 )
 
 // Version of the link code inside the app.
-const Version = "0.1.0-dev"
+const Version = "0.1.0"
 
 // maxQueued bounds the events waiting for the app. If the app stops reading, the oldest are dropped.
 const maxQueued = 50000
@@ -44,6 +44,13 @@ func (q *queue) Event(j string) {
 	case q.signal <- struct{}{}:
 	default:
 	}
+}
+
+// reset throws away what has not been fetched yet.
+func (q *queue) reset() {
+	q.mu.Lock()
+	q.items = nil
+	q.mu.Unlock()
 }
 
 func (q *queue) pop(wait time.Duration) (string, bool) {
@@ -197,7 +204,7 @@ func (b *Bridge) Handle(req []byte) []byte {
 		if err != nil {
 			return fail(err)
 		}
-		return ok(map[string]string{"pc": link.Name, "relay": link.Addr})
+		return ok(map[string]string{"pc": link.Name, "relay": link.Addr, "agent": core.AgentID(link.AgentKey)})
 	case "init":
 		if r.Dir == "" {
 			return fail(errors.New("init needs the settings folder"))
@@ -210,6 +217,48 @@ func (b *Bridge) Handle(req []byte) []byte {
 			return fail(errors.New("already set up with another folder"))
 		}
 		return ok(b.core.Info())
+	case "use":
+		// Go over to the pairing kept in another folder, that is to another PC. Whatever ran for
+		// the PC that is left is ended first. The same folder may be named again, after it was
+		// paired anew. The link is not started here: "start" does that.
+		if r.Dir == "" {
+			return fail(errors.New("use needs the settings folder"))
+		}
+		b.mu.Lock()
+		old := b.core
+		b.core, b.dir = nil, ""
+		b.mu.Unlock()
+		if old != nil {
+			old.Close()
+		}
+		// News of the PC that was left is of no use any more, and must not be taken for news of
+		// the new one. The app starts from a link that is known to be down.
+		b.q.reset()
+		b.q.Event(`{"t":"state","state":"stopped","detail":""}`)
+		c := core.New(r.Dir, b.q)
+		b.mu.Lock()
+		b.core, b.dir = c, r.Dir
+		b.mu.Unlock()
+		return ok(c.Info())
+	case "pair_in":
+		if r.Dir == "" {
+			return fail(errors.New("pair_in needs the settings folder"))
+		}
+		info, err := core.PairIn(r.Dir, r.Code, r.Name)
+		if err != nil {
+			return fail(err)
+		}
+		return ok(info)
+	case "info_in":
+		return ok(core.InfoOf(r.Dir))
+	case "forget_in":
+		if r.Dir == "" {
+			return fail(errors.New("forget_in needs the settings folder"))
+		}
+		if err := core.ForgetIn(r.Dir); err != nil {
+			return fail(err)
+		}
+		return ok(nil)
 	}
 
 	b.mu.Lock()

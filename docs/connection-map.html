@@ -1,4 +1,4 @@
-<title>Caduceus Connection Map</title>
+<title>Caduceus Link Connection Map</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
 <style>
@@ -124,13 +124,13 @@
 
 <div class="page">
   <header>
-    <h1>Caduceus Connection Map</h1>
+    <h1>Caduceus Link Connection Map</h1>
     <p class="lead">How the phone reaches Hermes and the model on the home PC, which way each chat kind and the voice take once there, and the name of the interface on every connection.</p>
   </header>
 
   <figure>
     <div class="scroll">
-      <svg viewBox="0 0 1240 700" role="img" aria-label="The app on the phone has screens and a link core joined by JNI. The phone and the home PC each connect out to a relay on the VPS over TCP with Noise XK, and one Noise IK tunnel runs end to end between them, carrying HTTP and WebSocket. On the PC, Caduceus Desktop reaches Hermes through the Hermes gateway API, the model server through an OpenAI-style HTTP API, and the local Piper voice through a pipe. Hermes reaches the model server through the same OpenAI-style API. An online speech service is reached only when the user allowed it.">
+      <svg viewBox="0 0 1240 700" role="img" aria-label="The app on the phone has screens and a link core joined by JNI. The phone and the home PC each connect out to a relay on the VPS over TCP with Noise XK, and one Noise IK tunnel runs end to end between them, carrying HTTP and WebSocket. On the PC, Caduceus Link Desktop reaches Hermes through the Hermes gateway API, the model server through an OpenAI-style HTTP API, and the local Piper voice through a pipe. Hermes reaches the model server through the same OpenAI-style API. An online speech service is reached only when the user allowed it.">
         <defs>
           <marker id="a0" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="10" refY="5" orient="auto"><path class="h0" d="M0,0 L10,5 L0,10 z"></path></marker>
           <marker id="a1" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="10" refY="5" orient="auto"><path class="h1" d="M0,0 L10,5 L0,10 z"></path></marker>
@@ -149,7 +149,7 @@
 
         <!-- phone -->
         <rect class="box" x="20" y="154" width="190" height="412" rx="18"></rect>
-        <text class="t" x="115" y="182" text-anchor="middle">Caduceus app</text>
+        <text class="t" x="115" y="182" text-anchor="middle">Caduceus Link app</text>
         <rect class="inner" x="34" y="198" width="162" height="58" rx="8"></rect>
         <text class="b" x="115" y="222" text-anchor="middle">Screens</text>
         <text class="s" x="115" y="240" text-anchor="middle">Kotlin, Compose</text>
@@ -169,7 +169,7 @@
 
         <!-- relay -->
         <rect class="box" x="300" y="292" width="140" height="130" rx="10"></rect>
-        <text class="t" x="370" y="320" text-anchor="middle">Caduceus relay</text>
+        <text class="t" x="370" y="320" text-anchor="middle">Caduceus Link relay</text>
         <text class="s" x="370" y="338" text-anchor="middle">TCP port 47900</text>
         <text class="s" x="370" y="408" text-anchor="middle">passes sealed data on</text>
 
@@ -195,9 +195,9 @@
         <line class="pd" x1="940" y1="128" x2="940" y2="78" marker-end="url(#a5)"></line>
         <text class="s" x="952" y="96"><tspan class="b">Secure WebSocket</tspan>, off until allowed in the app</text>
 
-        <!-- Caduceus Desktop -->
+        <!-- Caduceus Link Desktop -->
         <rect class="box" x="550" y="130" width="140" height="548" rx="10"></rect>
-        <text class="t" x="620" y="158" text-anchor="middle">Caduceus</text>
+        <text class="t" x="620" y="158" text-anchor="middle">Caduceus Link</text>
         <text class="t" x="620" y="176" text-anchor="middle">Desktop</text>
         <text class="s" x="620" y="194" text-anchor="middle">the PC agent</text>
         <text class="l1" x="682" y="218" text-anchor="end">Hermes chat</text>
@@ -277,7 +277,7 @@
         <line class="r4" x1="692" y1="630" x2="848" y2="630" marker-end="url(#a4)"></line>
       </svg>
     </div>
-    <figcaption>The phone and the PC both connect outward to the relay on your VPS, and one sealed tunnel runs between them through it. On the PC, Caduceus Desktop sends each chat kind and the voice their own way. Bold words name the interface on each connection. The dashed line to the internet is used only after you allow it in the app.</figcaption>
+    <figcaption>The phone and the PC both connect outward to the relay on your VPS, and one sealed tunnel runs between them through it. On the PC, Caduceus Link Desktop sends each chat kind and the voice their own way. Bold words name the interface on each connection. The dashed line to the internet is used only after you allow it in the app.</figcaption>
   </figure>
 
   <section>
@@ -308,16 +308,16 @@
           <tr><td>Phone and relay, PC and relay</td><td>TCP with Noise XK</td><td>Port 47900. Both sides connect outward and prove who they are to the relay</td></tr>
           <tr><td>Phone and PC, through the relay</td><td>Noise IK with yamux streams</td><td>Everything else, sealed end to end. Several requests run side by side</td></tr>
           <tr><td>Inside the tunnel</td><td>HTTP and WebSocket</td><td>The app talks as if Hermes were on the phone itself</td></tr>
-          <tr><td>Caduceus Desktop and Hermes</td><td>Hermes gateway API</td><td>Chats as JSON-RPC on the WebSocket <code>/api/ws</code>. Speech to text at <code>/api/audio/transcribe</code>, settings at <code>/api/config</code>, files. A one-time ticket goes with every request</td></tr>
-          <tr><td>Caduceus Desktop and Hermes, at start</td><td>Command line</td><td><code>hermes gateway ensure</code> starts Hermes when it is not running. <code>hermes gateway tickets --serve</code> hands out the tickets</td></tr>
+          <tr><td>Caduceus Link Desktop and Hermes</td><td>Hermes gateway API</td><td>Chats as JSON-RPC on the WebSocket <code>/api/ws</code>. Speech to text at <code>/api/audio/transcribe</code>, settings at <code>/api/config</code>, files. A one-time ticket goes with every request</td></tr>
+          <tr><td>Caduceus Link Desktop and Hermes, at start</td><td>Command line</td><td><code>hermes gateway ensure</code> starts Hermes when it is not running. <code>hermes gateway tickets --serve</code> hands out the tickets</td></tr>
           <tr><td>Hermes and the model server</td><td>OpenAI-style HTTP API</td><td><code>/v1/chat/completions</code> on 127.0.0.1, port 47831</td></tr>
-          <tr><td>Caduceus Desktop and the model server</td><td>OpenAI-style HTTP API</td><td>Model-only chats, streamed, and waking the model when the app opens</td></tr>
-          <tr><td>Caduceus Desktop and the local voice</td><td>Pipe, standard input and output</td><td>Text in as JSON lines, raw sound out. ffmpeg packs it as MP3 for the phone</td></tr>
+          <tr><td>Caduceus Link Desktop and the model server</td><td>OpenAI-style HTTP API</td><td>Model-only chats, streamed, and waking the model when the app opens</td></tr>
+          <tr><td>Caduceus Link Desktop and the local voice</td><td>Pipe, standard input and output</td><td>Text in as JSON lines, raw sound out. ffmpeg packs it as MP3 for the phone</td></tr>
           <tr><td>Hermes and its tools</td><td>Built in, or MCP</td><td>Hermes can take more tools from MCP servers. None is set up on this PC</td></tr>
           <tr><td>Hermes and the online speech service</td><td>Secure WebSocket to Microsoft</td><td>Text to be read aloud. Only when &quot;Allow a voice from the internet&quot; is on in the app</td></tr>
-          <tr><td>Caduceus Desktop and its window</td><td>Local web page</td><td>Served to 127.0.0.1 only, with a secret made at each start</td></tr>
+          <tr><td>Caduceus Link Desktop and its window</td><td>Local web page</td><td>Served to 127.0.0.1 only, with a secret made at each start</td></tr>
           <tr><td>Pairing a phone</td><td>QR code</td><td>Shown on the PC, scanned by the app: the relay's address and the keys</td></tr>
-          <tr><td>Caduceus's own requests, inside the tunnel</td><td>HTTP</td><td><code>/caduceus/speak</code>, <code>/caduceus/speak/hermes</code>, <code>/caduceus/voice</code>, <code>/caduceus/model/chat</code>, <code>/caduceus/wake</code>. Caduceus Desktop answers these itself</td></tr>
+          <tr><td>Caduceus Link's own requests, inside the tunnel</td><td>HTTP</td><td><code>/caduceus/speak</code>, <code>/caduceus/speak/hermes</code>, <code>/caduceus/voice</code>, <code>/caduceus/model/chat</code>, <code>/caduceus/wake</code>. Caduceus Link Desktop answers these itself</td></tr>
         </tbody>
       </table>
     </div>
@@ -334,7 +334,7 @@
     </div>
     <div>
       <h2>Hermes</h2>
-      <p><strong>Caduceus starts it.</strong> When Hermes is not running, for example after a restart of the PC, Caduceus Desktop brings up its background part without opening the Hermes window.</p>
+      <p><strong>Caduceus Link starts it.</strong> When Hermes is not running, for example after a restart of the PC, Caduceus Link Desktop brings up its background part without opening the Hermes window.</p>
     </div>
     <div>
       <h2>Voice</h2>

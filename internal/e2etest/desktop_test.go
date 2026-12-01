@@ -119,7 +119,7 @@ func TestDesktopWindow(t *testing.T) {
 	}
 	html, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || !bytes.Contains(html, []byte("<title>Caduceus</title>")) {
+	if resp.StatusCode != 200 || !bytes.Contains(html, []byte("<title>Caduceus Link Desktop</title>")) {
 		t.Fatalf("opening the window returned %d", resp.StatusCode)
 	}
 	if strings.Contains(resp.Request.URL.String(), "k=") {

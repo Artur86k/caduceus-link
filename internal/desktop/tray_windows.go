@@ -38,6 +38,7 @@ var (
 	pLoadIcon             = user32.NewProc("LoadIconW")
 	pRegisterWindowMsg    = user32.NewProc("RegisterWindowMessageW")
 	pShellNotifyIcon      = shell32.NewProc("Shell_NotifyIconW")
+	pMessageBox           = user32.NewProc("MessageBoxW")
 	pGetModuleHandle      = kernel.NewProc("GetModuleHandleW")
 	errTrayAlreadyRunning = errors.New("the tray icon is already running")
 )
@@ -141,7 +142,7 @@ func (t *tray) menu() {
 		return
 	}
 	defer pDestroyMenu.Call(m)
-	open, _ := windows.UTF16PtrFromString("Open Caduceus")
+	open, _ := windows.UTF16PtrFromString("Open Caduceus Link Desktop")
 	quit, _ := windows.UTF16PtrFromString("Quit")
 	pAppendMenu.Call(m, mfString, menuOpen, uintptr(unsafe.Pointer(open)))
 	pAppendMenu.Call(m, mfSeparator, 0, 0)
@@ -238,4 +239,13 @@ func RunTray(tip string, icon []byte, onOpen func(), onQuit func(), quit <-chan 
 	}
 	theTray = nil
 	return nil
+}
+
+// Alert tells the person something the program cannot show in its own window: it has no console,
+// so without this a failed start would be silent.
+func Alert(title, text string) {
+	t, _ := windows.UTF16PtrFromString(title)
+	m, _ := windows.UTF16PtrFromString(text)
+	const mbOK, mbIconInformation, mbSetForeground = 0x0, 0x40, 0x10000
+	pMessageBox.Call(0, uintptr(unsafe.Pointer(m)), uintptr(unsafe.Pointer(t)), mbOK|mbIconInformation|mbSetForeground)
 }

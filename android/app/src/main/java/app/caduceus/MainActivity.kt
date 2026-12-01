@@ -42,7 +42,7 @@ class MainActivity : ComponentActivity() {
     /** A tapped notification names the chat it is about. */
     private fun open(intent: Intent?) {
         if (intent?.action != Background.OPEN_SESSION) return
-        intent.getStringExtra("session")?.let { model.openSessionById(it) }
+        intent.getStringExtra("session")?.let { model.openSessionById(it, intent.getStringExtra("pc")) }
         intent.action = Intent.ACTION_MAIN // so a screen rotation does not open it again
     }
 
@@ -68,7 +68,7 @@ fun App(model: AppModel) {
     var scanned by rememberSaveable { mutableStateOf("") }
     androidx.compose.runtime.LaunchedEffect(model.chatRequests) { if (model.chatRequests > 0) screen = Screen.Chat }
 
-    if (!model.pairing.paired) {
+    if (!model.pairing.paired || model.addingPc) {
         if (screen == Screen.Scan) {
             ScanScreen(
                 onCode = {
@@ -78,7 +78,11 @@ fun App(model: AppModel) {
                 onBack = { screen = Screen.Chat },
             )
         } else {
-            PairScreen(model, scanned = scanned, onScannedUsed = { scanned = "" }, onScan = { screen = Screen.Scan })
+            PairScreen(
+                model, scanned = scanned, onScannedUsed = { scanned = "" }, onScan = { screen = Screen.Scan },
+                // With a PC paired already this screen adds one more, and can be left without doing so.
+                onCancel = if (model.pairing.paired) ({ model.addingPc = false }) else null,
+            )
         }
         return
     }

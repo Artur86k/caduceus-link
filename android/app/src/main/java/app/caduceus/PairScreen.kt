@@ -1,6 +1,7 @@
 package app.caduceus
 
 import android.Manifest
+import androidx.activity.compose.BackHandler
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -44,14 +45,16 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
 
-/** First screen of a phone that is not paired yet. */
+/** First screen of a phone that is not paired yet. With [onCancel] it adds one more PC to a phone that is. */
 @Composable
-fun PairScreen(model: AppModel, scanned: String, onScannedUsed: () -> Unit, onScan: () -> Unit) {
+fun PairScreen(model: AppModel, scanned: String, onScannedUsed: () -> Unit, onScan: () -> Unit, onCancel: (() -> Unit)? = null) {
+    if (onCancel != null) BackHandler(onBack = onCancel)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var typed by rememberSaveable { mutableStateOf("") }
     // A code waiting for the owner to confirm: the code itself, the PC name and the relay address.
     var candidate by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    var candidateKnown by remember { mutableStateOf(false) } // this phone is paired with that PC already
     var codeError by remember { mutableStateOf<String?>(null) }
 
     fun consider(code: String) {
@@ -59,10 +62,11 @@ fun PairScreen(model: AppModel, scanned: String, onScannedUsed: () -> Unit, onSc
         model.pairError = null
         scope.launch {
             try {
-                val (pc, relay) = Link.describeCode(code.trim())
+                val (pc, relay, agent) = Link.describeCode(code.trim())
+                candidateKnown = agent.isNotEmpty() && model.pcs.any { it.agent == agent }
                 candidate = Triple(code.trim(), pc, relay)
             } catch (e: Exception) {
-                codeError = tr("This is not a Caduceus pairing code.")
+                codeError = tr("This is not a Caduceus Link pairing code.")
             }
         }
     }
@@ -84,14 +88,15 @@ fun PairScreen(model: AppModel, scanned: String, onScannedUsed: () -> Unit, onSc
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Spacer(Modifier.height(24.dp))
-            Text("Caduceus", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
+            Text(if (onCancel != null) tr("Add a PC") else "Caduceus Link", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
             Text(
-                tr("Talk to Hermes on your own PC from anywhere. Messages are encrypted between this phone and the PC. The relay in between only passes them on and cannot read them."),
+                if (onCancel != null) tr("Pair this phone with one more PC. The PCs it is paired with stay, and you choose which one to use in the settings or in the list of chats.")
+                else tr("Talk to Hermes on your own PC from anywhere. Messages are encrypted between this phone and the PC. The relay in between only passes them on and cannot read them."),
                 style = MaterialTheme.typography.bodyLarge,
             )
             Spacer(Modifier.height(4.dp))
             Text(tr("To connect this phone"), style = MaterialTheme.typography.titleMedium)
-            Text(tr("1. On the PC, open Caduceus Desktop and start pairing a phone."), style = MaterialTheme.typography.bodyMedium)
+            Text(tr("1. On the PC, open Caduceus Link Desktop and start pairing a phone."), style = MaterialTheme.typography.bodyMedium)
             Text(tr("2. Scan the code it shows. It works once and expires after ten minutes."), style = MaterialTheme.typography.bodyMedium)
 
             Button(
@@ -130,6 +135,9 @@ fun PairScreen(model: AppModel, scanned: String, onScannedUsed: () -> Unit, onSc
             (codeError ?: model.pairError)?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
+            if (onCancel != null) {
+                TextButton(onClick = onCancel, enabled = !model.pairBusy, modifier = Modifier.fillMaxWidth()) { Text(tr("Cancel")) }
+            }
         }
     }
 
@@ -141,6 +149,7 @@ fun PairScreen(model: AppModel, scanned: String, onScannedUsed: () -> Unit, onSc
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(tr("PC: %s", pc))
                     Text(tr("Relay: %s", relay))
+                    if (candidateKnown) Text(tr("This phone is paired with this PC already. Pairing again replaces that pairing."))
                     Text(
                         tr("Only continue if this is the code from your own PC. After pairing, this phone can use Hermes there."),
                         style = MaterialTheme.typography.bodySmall,

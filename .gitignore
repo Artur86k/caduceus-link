@@ -1,5 +1,6 @@
 # built programs and local tool chains
 bin/
+dist/
 .tools/
 *.exe
 *.so

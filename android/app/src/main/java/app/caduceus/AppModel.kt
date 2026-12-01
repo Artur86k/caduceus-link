@@ -220,6 +220,31 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val ctx: Context get() = getApplication()
     private val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
+    // ---- the PCs this phone is paired with ----
+    //
+    // A phone can be paired with several PCs, each with a Hermes of its own. One of them is in
+    // use at a time: its chats are listed, and a new chat begins there. What belongs to one PC,
+    // the models it offers, the model picked for new chats and the temporary chats still to be
+    // erased, is kept for each PC apart. The settings of the app itself are the same for all.
+
+    /** Every PC this phone is paired with. */
+    var pcs by mutableStateOf(Pcs.list(app))
+        private set
+
+    /** The PC in use, by its name on this phone. */
+    var pcId by mutableStateOf(Pcs.active(app))
+        private set
+
+    /** The pairing screen is open to add one more PC. */
+    var addingPc by mutableStateOf(false)
+
+    /** The app is going over to another PC. */
+    var pcBusy by mutableStateOf(false)
+        private set
+
+    /** The name under which a setting is kept for one PC. The first PC keeps the plain names it always had. */
+    private fun own(name: String, pc: String = pcId) = if (pc.isEmpty()) name else "$name@$pc"
+
     var pairing by mutableStateOf(PairingInfo(false, "", "", "", ""))
         private set
     var pairBusy by mutableStateOf(false)
@@ -491,7 +516,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     class ModelList(val all: List<ModelChoice>, val standard: ModelChoice?)
 
     // Kept apart for Hermes's two profiles: false is the main one, true the clean one.
-    private var modelLists by mutableStateOf(mapOf(false to storedModels("models_main"), true to storedModels("models_clean")))
+    private var modelLists by mutableStateOf(mapOf(false to storedModels(own("models_main")), true to storedModels(own("models_clean"))))
     var modelsLoading by mutableStateOf(false)
         private set
     var modelsError by mutableStateOf<String?>(null)
@@ -587,25 +612,30 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (modelsLoading || (!force && now - (modelsAsked[clean] ?: -600_000L) < 120_000)) return
         modelsAsked[clean] = now
         modelsLoading = true
+        val pc = pcId
         viewModelScope.launch {
             try {
                 val ask = JSONObject().put("explicit_only", true)
                 if (clean) ask.put("profile", CLEAN_PROFILE)
                 val kept = keepModels(Link.call("model.options", ask, 60))
-                prefs.edit().putString(if (clean) "models_clean" else "models_main", kept.toString()).apply()
-                modelLists = modelLists + (clean to readModels(kept))
-                modelsError = null
-                // A model picked earlier that Hermes no longer offers is not used.
-                if (cleanChat == clean && sessionId == null) pickedModel = rememberedPick(clean)
+                if (pc == pcId) { // an answer of the PC that was left in the meantime says nothing about this one
+                    prefs.edit().putString(own(if (clean) "models_clean" else "models_main"), kept.toString()).apply()
+                    modelLists = modelLists + (clean to readModels(kept))
+                    modelsError = null
+                    // A model picked earlier that Hermes no longer offers is not used.
+                    if (cleanChat == clean && sessionId == null) pickedModel = rememberedPick(clean)
+                }
             } catch (e: Exception) {
-                modelsError = e.message
-                modelsAsked.remove(clean)
+                if (pc == pcId) {
+                    modelsError = e.message
+                    modelsAsked.remove(clean)
+                }
             }
             modelsLoading = false
         }
     }
 
-    private fun pickKey(clean: Boolean) = if (clean) "model_pick_clean" else "model_pick_main"
+    private fun pickKey(clean: Boolean) = own(if (clean) "model_pick_clean" else "model_pick_main")
 
     /** The model remembered for new chats of one kind, if Hermes still offers it and it may be used. */
     private fun rememberedPick(clean: Boolean): ModelChoice? {
@@ -992,13 +1022,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
      * Folder for pictures and audio that the chat keeps showing. It is not the system cache, because
      * Android empties that without notice when the phone runs low on space. [prune] keeps it small.
      */
-    private fun kept(name: String) = File(ctx.filesDir, name).apply { mkdirs() }
+    private fun kept(name: String) = File(ctx.filesDir, if (name == "media" && pcId.isNotEmpty()) "media-$pcId" else name).apply { mkdirs() }
 
     private fun prune() {
         val monthAgo = System.currentTimeMillis() - 30L * 24 * 3600 * 1000
-        for (name in listOf("media", "outgoing")) {
+        // What a PC sent is kept under the place it has on that PC, so every PC has a folder of its own.
+        for (folder in ctx.filesDir.listFiles { f -> f.isDirectory && (f.name == "media" || f.name.startsWith("media-") || f.name == "outgoing") }.orEmpty()) {
             var total = 0L
-            for (f in kept(name).listFiles().orEmpty().sortedByDescending { it.lastModified() }) {
+            for (f in folder.listFiles().orEmpty().sortedByDescending { it.lastModified() }) {
                 total += f.length()
                 if (total > 200L * 1024 * 1024 || f.lastModified() < monthAgo) f.delete()
             }
@@ -1011,6 +1042,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         } catch (e: Throwable) {
             pairError = tr("The link code could not start: %s", e.message)
             PairingInfo(false, "", "", "", "")
+        }
+        // The start may have brought the list of PCs up to date, or gone over to another PC.
+        pcs = Pcs.list(ctx)
+        if (pcId != Pcs.active(ctx)) {
+            pcId = Pcs.active(ctx)
+            readPcState()
         }
         viewModelScope.launch { Link.events.collect { onEvent(it) } }
         viewModelScope.launch { Link.voice.collect { onVoice(it) } }
@@ -1028,14 +1065,26 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     // ---- pairing ----
 
+    /**
+     * Pairs with the PC a code comes from, and goes over to it. The PCs paired before stay as they
+     * are. A code of a PC that is paired already replaces that pairing and adds nothing.
+     */
     fun pair(code: String) {
         if (pairBusy) return
         pairBusy = true
         pairError = null
         viewModelScope.launch {
             try {
-                pairing = Link.pair(code.trim(), "${Build.MANUFACTURER} ${Build.MODEL}".trim())
-                Link.start()
+                val agent = runCatching { Link.describeCode(code.trim()).third }.getOrDefault("")
+                val known = pcs.firstOrNull { agent.isNotEmpty() && it.agent == agent }
+                val id = known?.id ?: if (pcs.isEmpty()) "" else Pcs.newId()
+                val info = Link.pairIn(Pcs.dir(ctx, id), code.trim(), "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                val pc = Pc(id, info.pc, info.relay, info.agent)
+                val next = if (pcs.any { it.id == id }) pcs.map { if (it.id == id) pc else it } else pcs + pc
+                Pcs.save(ctx, next)
+                pcs = next
+                addingPc = false
+                goTo(id)
             } catch (e: Exception) {
                 pairError = e.message ?: tr("Pairing failed")
             }
@@ -1043,13 +1092,94 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Unpairs from the PC in use. If other PCs are paired, the app goes over to the first of them. */
     fun unpair() {
+        if (pcBusy) return
         viewModelScope.launch {
+            val gone = pcId
+            val rest = pcs.filter { it.id != gone }
+            leavePc()
             runCatching { Link.forget() }
-            pairing = runCatching { Link.info() }.getOrDefault(PairingInfo(false, "", "", "", ""))
-            newChat()
-            sessions = emptyList()
+            // What the app kept for that PC goes with it. Chats with the model alone are kept: they live on the phone.
+            val e = prefs.edit()
+            for (name in listOf("models_main", "models_clean", "model_pick_main", "model_pick_clean", "temp_chats")) e.remove(own(name, gone))
+            e.apply()
+            if (gone.isNotEmpty()) runCatching { File(ctx.filesDir, "media-$gone").deleteRecursively() }
+            Pcs.save(ctx, rest)
+            pcs = rest
+            if (rest.isNotEmpty()) {
+                goTo(rest.first().id)
+            } else {
+                pairing = runCatching { Link.info() }.getOrDefault(PairingInfo(false, "", "", "", ""))
+                readPcState()
+                newChat()
+                sessions = emptyList()
+            }
         }
+    }
+
+    /** Goes over to another paired PC: its chats, its models, and a new chat there. */
+    fun usePc(id: String) {
+        if (pcBusy || pairBusy || (id == pcId && pairing.paired) || pcs.none { it.id == id }) return
+        viewModelScope.launch { goTo(id) }
+    }
+
+    /** What the app holds in memory for the PC in use, read again after the PC changed. */
+    private fun readPcState() {
+        modelLists = mapOf(false to storedModels(own("models_main")), true to storedModels(own("models_clean")))
+        modelsAsked.clear()
+        modelsError = null
+        pickedModel = rememberedPick(cleanChat)
+        modelWaking = false
+        wakeAsked = 0L
+        pcVoice = null
+    }
+
+    /** Ends what runs for the PC in use: the conversation, the chat on screen, the watch on running chats. */
+    private suspend fun leavePc() {
+        endTalk()
+        newChat() // leaves the chat on screen; a temporary one is erased on its PC, which takes a moment
+        kotlinx.coroutines.withTimeoutOrNull(4000) { while (erasing) kotlinx.coroutines.delay(50) }
+        Background.forgetAll()
+    }
+
+    private suspend fun goTo(id: String) {
+        pcBusy = true
+        try {
+            leavePc()
+            Pcs.setActive(ctx, id)
+            pcId = id
+            pairing = Link.use(Pcs.dir(ctx, id))
+            wasOnline = false
+            sessions = emptyList()
+            sessionsError = null
+            readPcState()
+            newChat() // once more, now for the new PC: with the model remembered for it
+            if (pairing.paired) {
+                sessionsLoading = true
+                Link.start()
+                // The news that the link is up comes as an event. Should that one be missed, the state is looked at here.
+                viewModelScope.launch {
+                    for (n in 0 until 120) {
+                        kotlinx.coroutines.delay(250)
+                        if (pcId != id) return@launch
+                        if (!Link.state.value.online) continue
+                        if (!wasOnline) {
+                            wasOnline = true
+                            onOnline()
+                        }
+                        loadSessions()
+                        loadVoice()
+                        wakeModel()
+                        return@launch
+                    }
+                    if (pcId == id) sessionsLoading = false
+                }
+            }
+        } catch (e: Exception) {
+            message = e.message
+        }
+        pcBusy = false
     }
 
     // ---- staying connected ----
@@ -1152,9 +1282,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     // The temporary chats begun on the PC and not erased yet, kept across a restart of the app:
     // the chat's ID, where the files sent to it lie, and how often erasing was tried.
-    private fun tempChats(): JSONObject = runCatching { JSONObject(prefs.getString("temp_chats", "{}") ?: "{}") }.getOrDefault(JSONObject())
+    // They are noted for each PC apart, and a note is always read and written under the name of the PC it began on.
+    private fun tempChats(key: String = own("temp_chats")): JSONObject =
+        runCatching { JSONObject(prefs.getString(key, "{}") ?: "{}") }.getOrDefault(JSONObject())
 
-    private fun saveTempChats(all: JSONObject) = prefs.edit().putString("temp_chats", all.toString()).apply()
+    private fun saveTempChats(all: JSONObject, key: String = own("temp_chats")) = prefs.edit().putString(key, all.toString()).apply()
 
     private fun rememberTemp(sid: String, paths: List<String> = emptyList()) {
         val all = tempChats()
@@ -1174,7 +1306,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
      */
     private fun eraseTempChats() {
         if (erasing) return
-        val all = tempChats()
+        val key = own("temp_chats")
+        val all = tempChats(key)
         val left = all.keys().asSequence().filter { !(temporary && it == sessionId) }.toList()
         if (left.isEmpty()) return
         erasing = true
@@ -1188,11 +1321,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     mutateChat(sid, true, "delete", JSONObject())
                     if (paths.isNotEmpty()) Link.forgetFiles(paths)
                 }.onFailure { vlog("a temporary chat was not erased: " + it.message.orEmpty().take(120)) }.isSuccess
-                val now = tempChats()
+                val now = tempChats(key)
                 val tries = one.optInt("tries") + 1
                 // A chat Hermes no longer knows is refused every time: after a few tries it is given up.
                 if (gone || tries >= 5) now.remove(sid) else now.put(sid, (now.optJSONObject(sid) ?: one).put("tries", tries))
-                saveTempChats(now)
+                saveTempChats(now, key)
                 Background.done(sid)
                 Background.clear(sid)
             }
@@ -1239,6 +1372,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         sessionsError = null
         eraseTempChats()
         val temp = tempChats().keys().asSequence().toSet()
+        val pc = pcId
         viewModelScope.launch {
             try {
                 // Hermes keeps two lists: chats that are open somewhere right now, and chats put away.
@@ -1267,9 +1401,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 val ours = rows.map { it.str("id").ifEmpty { it.str("session_id") } }.toSet()
+                if (pc != pcId) return@launch // the app went over to another PC while this one answered
                 sessions = (rows.map { row(it, ChatKind.Hermes) } + clean.map { row(it, ChatKind.Clean) }.filter { it.id !in ours } + rawRows())
                     .filter { it.id.isNotEmpty() && it.id !in temp }.distinctBy { it.id }.sortedByDescending { it.lastActive }
             } catch (e: Exception) {
+                if (pc != pcId) return@launch
                 sessionsError = e.message
                 rawRows().takeIf { it.isNotEmpty() }?.let { // the chats kept on the phone need no connection
                     sessions = it.sortedByDescending { r -> r.lastActive }
@@ -1310,8 +1446,23 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var chatRequests by mutableStateOf(0)
         private set
 
-    /** Opens a chat by its ID, as a tapped notification asks for. */
-    fun openSessionById(id: String) {
+    /** Opens a chat by its ID, as a tapped notification asks for. [pc] is the PC the chat is on, when the notification says. */
+    fun openSessionById(id: String, pc: String? = null) {
+        if (pc != null && pc != pcId && !id.startsWith("raw-")) {
+            if (pcs.none { it.id == pc }) {
+                message = tr("That chat is on a PC this phone is no longer paired with.")
+                return
+            }
+            viewModelScope.launch {
+                goTo(pc)
+                for (n in 0 until 60) { // the chat can be opened once the link to its PC is up
+                    if (Link.state.value.online || pcId != pc) break
+                    kotlinx.coroutines.delay(250)
+                }
+                if (pcId == pc) openSessionById(id)
+            }
+            return
+        }
         chatRequests++
         if (id == sessionId) {
             Background.clear(id)

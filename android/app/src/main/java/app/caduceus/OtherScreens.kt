@@ -66,7 +66,24 @@ fun SessionsScreen(model: AppModel, onBack: () -> Unit, onOpen: (SessionRow) -> 
             )
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize().padding(padding)) {
+          // With several PCs paired, the list says whose chats it shows and lets another PC be chosen.
+          if (model.pcs.size > 1) {
+              Row(
+                  Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                  for (pc in model.pcs) {
+                      androidx.compose.material3.FilterChip(
+                          selected = pc.id == model.pcId,
+                          enabled = !model.pcBusy,
+                          onClick = { model.usePc(pc.id) },
+                          label = { Text(pc.name.ifEmpty { tr("the PC") }, maxLines = 1) },
+                      )
+                  }
+              }
+          }
+          Box(Modifier.fillMaxWidth().weight(1f)) {
             when {
                 model.sessionsLoading && model.sessions.isEmpty() -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 model.sessionsError != null -> Text(
@@ -130,6 +147,7 @@ fun SessionsScreen(model: AppModel, onBack: () -> Unit, onOpen: (SessionRow) -> 
                     }
                 }
             }
+          }
         }
     }
     removing?.let { row ->
@@ -267,7 +285,7 @@ private fun PcVoice(model: AppModel) {
         Text(
             when {
                 voice == null -> tr("Shown when the phone is connected to the PC.")
-                !voice.first || voice.second.isEmpty() -> tr("The PC has no voice of its own switched on, so this phone's own voice reads the answers. A voice is set up in Caduceus Desktop on the PC.")
+                !voice.first || voice.second.isEmpty() -> tr("The PC has no voice of its own switched on, so this phone's own voice reads the answers. A voice is set up in Caduceus Link Desktop on the PC.")
                 else -> tr(
                     "The PC reads these languages aloud itself: %s. Everything else is read by this phone's own voice.",
                     voice.second.joinToString(", ") { code -> java.util.Locale.forLanguageTag(code).getDisplayLanguage(Lang.locale).ifEmpty { code } },
@@ -413,9 +431,29 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            Text(tr("This connection"), style = MaterialTheme.typography.titleMedium)
-            Fact(tr("PC"), model.pairing.pc)
-            Fact(tr("Relay"), model.pairing.relay, mono = true)
+            Text(tr("PCs"), style = MaterialTheme.typography.titleMedium)
+            Column {
+                for (pc in model.pcs) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable(enabled = !model.pcBusy) { model.usePc(pc.id) }.padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.RadioButton(selected = pc.id == model.pcId, onClick = null)
+                        Column(Modifier.padding(start = 12.dp)) {
+                            Text(pc.name.ifEmpty { tr("the PC") }, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                pc.relay, fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+            Text(
+                tr("The app uses one PC at a time. Each PC has its own chats and its own models."),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(onClick = { model.addingPc = true }, modifier = Modifier.fillMaxWidth()) { Text(tr("Add a PC")) }
             Fact(tr("This phone is listed on the PC as"), "${model.pairing.name}  (${model.pairing.deviceId})")
             Fact(tr("State"), if (link.detail.isEmpty()) link.state else "${link.state}: ${link.detail}")
             HorizontalDivider()
@@ -552,7 +590,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(tr("Allow long tasks while the phone sleeps")) }
                 Text(
-                    tr("Android pauses the network of sleeping apps after a while. For tasks that run longer than about half an hour, allow Caduceus to run without battery restrictions. Without it you are told as soon as the phone wakes."),
+                    tr("Android pauses the network of sleeping apps after a while. For tasks that run longer than about half an hour, allow Caduceus Link to run without battery restrictions. Without it you are told as soon as the phone wakes."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -580,14 +618,16 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
             )
             Text(
-                tr("A paired phone can do in Hermes what you can do at the PC. If this phone is lost, remove it in Caduceus Desktop on the PC."),
+                tr("A paired phone can do in Hermes what you can do at the PC. If this phone is lost, remove it in Caduceus Link Desktop on the PC."),
                 style = MaterialTheme.typography.bodyMedium,
             )
             HorizontalDivider()
 
-            OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) { Text(tr("Unpair this phone")) }
+            OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (model.pcs.size > 1) tr("Unpair from %s", model.pairing.pc.ifEmpty { tr("the PC") }) else tr("Unpair this phone"))
+            }
             Text(
-                "Caduceus ${BuildInfo.VERSION}",
+                "Caduceus Link ${BuildInfo.VERSION}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -596,13 +636,19 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
-            title = { Text(tr("Unpair this phone?")) },
-            text = { Text(tr("The key on this phone is deleted. To connect again you need a new code from the PC.")) },
+            title = { Text(if (model.pcs.size > 1) tr("Unpair from %s", model.pairing.pc.ifEmpty { tr("the PC") }) + "?" else tr("Unpair this phone?")) },
+            text = {
+                Text(
+                    tr("The key on this phone is deleted. To connect again you need a new code from the PC.") +
+                        if (model.pcs.size > 1) " " + tr("The other PCs stay paired.") else "",
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirm = false
+                    val last = model.pcs.size <= 1
                     model.unpair()
-                    onBack()
+                    if (last) onBack()
                 }) { Text(tr("Unpair")) }
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text(tr("Cancel")) } },
@@ -611,5 +657,5 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
 }
 
 object BuildInfo {
-    const val VERSION = "0.1.0-dev"
+    const val VERSION = "0.1.0"
 }

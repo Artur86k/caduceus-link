@@ -433,3 +433,8 @@ func TestUpdateMakesNoInvite(t *testing.T) {
 		t.Fatal("an update must not make a new invite")
 	}
 }
+
+// The checks in these tests are about the server, not about which files lie next to the test program.
+func init() {
+	relayBinaryFor = func(arch string) (string, error) { return "caduceus-linux-" + arch, nil }
+}

@@ -1,4 +1,4 @@
-"""Reads a diagnostic recording of the Caduceus app and says how the app's own voice came back
+"""Reads a diagnostic recording of the Caduceus Link app and says how the app's own voice came back
 into the microphone: how late, how loud, and how much of it a linear adaptive filter could remove.
 
 usage: echo_report.py RECORDING        a folder, or the .zip the app shares

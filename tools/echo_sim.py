@@ -1,4 +1,4 @@
-"""Runs an adaptive echo canceller over a diagnostic recording of the Caduceus app, to see how
+"""Runs an adaptive echo canceller over a diagnostic recording of the Caduceus Link app, to see how
 much of the app's own voice such a filter really removes in that place.
 
 usage: echo_sim.py RECORDING [BULK_DELAY_MS [TAIL_MS]]

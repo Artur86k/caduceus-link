@@ -91,7 +91,7 @@ func (c *Core) rawStream(ctx context.Context, effort string, messages json.RawMe
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
 		why := strings.TrimSpace(string(b))
 		if resp.StatusCode == http.StatusNotFound {
-			why = "Caduceus Desktop on the PC is too old for chats with the model alone. Update it."
+			why = "Caduceus Link Desktop on the PC is too old for chats with the model alone. Update it."
 		}
 		if why == "" {
 			why = resp.Status

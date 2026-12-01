@@ -18,7 +18,39 @@ data class LinkState(val state: String = "stopped", val detail: String = "") {
     val online get() = state == "online"
 }
 
-data class PairingInfo(val paired: Boolean, val pc: String, val relay: String, val deviceId: String, val name: String)
+data class PairingInfo(val paired: Boolean, val pc: String, val relay: String, val deviceId: String, val name: String, val agent: String = "")
+
+/**
+ * One PC this phone is paired with. [id] names the PC on this phone: its folder with the key, and
+ * what the app keeps for it apart. The first PC a phone was paired with has the empty ID.
+ * [agent] is the PC's own short ID, the same in every pairing with it.
+ */
+data class Pc(val id: String, val name: String, val relay: String, val agent: String)
+
+/** The list of paired PCs and which of them is in use. Kept in the app's settings. */
+object Pcs {
+    private fun prefs(context: Context) = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    /** The folder that holds this phone's key for one PC. */
+    fun dir(context: Context, id: String): File = File(context.filesDir, if (id.isEmpty()) "link" else "link-$id").apply { mkdirs() }
+
+    fun list(context: Context): List<Pc> = runCatching {
+        val a = JSONArray(prefs(context).getString("pcs", "[]") ?: "[]")
+        (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { Pc(it.str("id"), it.str("name"), it.str("relay"), it.str("agent")) }
+    }.getOrDefault(emptyList())
+
+    fun save(context: Context, list: List<Pc>) {
+        val a = JSONArray()
+        for (pc in list) a.put(JSONObject().put("id", pc.id).put("name", pc.name).put("relay", pc.relay).put("agent", pc.agent))
+        prefs(context).edit().putString("pcs", a.toString()).apply()
+    }
+
+    fun active(context: Context): String = prefs(context).getString("pc_active", "") ?: ""
+
+    fun setActive(context: Context, id: String) = prefs(context).edit().putString("pc_active", id).apply()
+
+    fun newId(): String = java.util.UUID.randomUUID().toString().take(8)
+}
 
 /**
  * Kotlin face of the link code. Every function here turns into one JSON request for the native
@@ -52,13 +84,37 @@ object Link {
 
     private fun info(o: Any?): PairingInfo {
         val j = o as? JSONObject ?: JSONObject()
-        return PairingInfo(j.optBoolean("paired"), j.str("pc"), j.str("relay"), j.str("device_id"), j.str("name"))
+        return PairingInfo(j.optBoolean("paired"), j.str("pc"), j.str("relay"), j.str("device_id"), j.str("name"), j.str("agent"))
     }
 
-    /** Must be called once before anything else. Starts the thread that collects events. */
+    @Volatile
+    private var ready = false
+
+    /** Must be called once before anything else. Starts the thread that collects events. Safe to call again. */
     fun init(context: Context): PairingInfo {
-        val dir = File(context.filesDir, "link").apply { mkdirs() }
-        val result = request(JSONObject().put("op", "init").put("dir", dir.absolutePath))
+        if (ready) return info(request(JSONObject().put("op", "info")))
+        var active = Pcs.active(context)
+        var result = request(JSONObject().put("op", "init").put("dir", Pcs.dir(context, active).absolutePath))
+        ready = true
+        var first = info(result)
+        var list = Pcs.list(context)
+        // The PC that was in use is not paired any more, but another is: use that one.
+        if (!first.paired) list.firstOrNull { it.id != active }?.let { other ->
+            val there = info(request(JSONObject().put("op", "use").put("dir", Pcs.dir(context, other.id).absolutePath)))
+            if (there.paired) {
+                active = other.id
+                Pcs.setActive(context, active)
+                first = there
+                result = null
+            }
+        }
+        // A phone paired before the app knew several PCs has its one PC and no list yet. The
+        // list is also brought up to date with what the pairing itself says.
+        if (first.paired) {
+            val pc = Pc(active, first.pc, first.relay, first.agent)
+            list = if (list.any { it.id == active }) list.map { if (it.id == active) pc else it } else list + pc
+            Pcs.save(context, list)
+        }
         if (pump == null) {
             pump = thread(isDaemon = true, name = "link-events") {
                 while (true) {
@@ -81,15 +137,34 @@ object Link {
                 }
             }
         }
-        return info(result)
+        return first
     }
 
     suspend fun info(): PairingInfo = info(ask(JSONObject().put("op", "info")))
 
-    /** Checks a scanned code without using it. Returns the PC name and the relay address. */
-    suspend fun describeCode(code: String): Pair<String, String> {
+    /** Checks a scanned code without using it. Returns the PC name, the relay address and the PC's own short ID. */
+    suspend fun describeCode(code: String): Triple<String, String, String> {
         val j = ask(JSONObject().put("op", "describe_code").put("code", code)) as JSONObject
-        return j.str("pc") to j.str("relay")
+        return Triple(j.str("pc"), j.str("relay"), j.str("agent"))
+    }
+
+    /**
+     * Goes over to the pairing kept in [dir], that is to another PC. Everything that ran for the
+     * PC that is left is ended. The link to the new PC is not started here: [start] does that.
+     */
+    suspend fun use(dir: File): PairingInfo {
+        val there = info(ask(JSONObject().put("op", "use").put("dir", dir.absolutePath)))
+        state.value = LinkState()
+        return there
+    }
+
+    /** Pairs with a PC and keeps the result in [dir]. The link that is running is not touched. */
+    suspend fun pairIn(dir: File, code: String, deviceName: String): PairingInfo =
+        info(ask(JSONObject().put("op", "pair_in").put("dir", dir.absolutePath).put("code", code).put("name", deviceName)))
+
+    /** Deletes the pairing kept in [dir]. */
+    suspend fun forgetIn(dir: File) {
+        ask(JSONObject().put("op", "forget_in").put("dir", dir.absolutePath))
     }
 
     suspend fun pair(code: String, deviceName: String): PairingInfo =

@@ -1,10 +1,10 @@
-# Caduceus: structure of the system
+# Caduceus Link: structure of the system
 
-Caduceus lets you talk to an AI agent that runs on your own computer from your phone, anywhere, with text, pictures and voice. Nothing of the conversation is readable outside your phone and your PC.
+Caduceus Link lets you talk to an AI agent that runs on your own computer from your phone, anywhere, with text, pictures and voice. Nothing of the conversation is readable outside your phone and your PC.
 
 This document describes every layer, from the language model on the PC to the app on the phone, and how they fit together. It is written for people who want to run, review or change the software.
 
-Version described: 0.1.0-dev.
+Version described: 0.1.0.
 
 ---
 
@@ -20,13 +20,13 @@ flowchart LR
         M["Language model<br/>(weights on disk)"]
         S["Strata<br/>inference server"]
         H["Hermes Agent<br/>sessions, tools, speech"]
-        A["Caduceus Desktop<br/>(the PC agent)"]
+        A["Caduceus Link Desktop<br/>(the PC agent)"]
         M --> S
         S -- "OpenAI-style API<br/>loopback only" --> H
         H -- "gateway API<br/>loopback only, ticket per request" --> A
     end
     subgraph VPS["Your server"]
-        R["Caduceus relay<br/>sees only sealed bytes"]
+        R["Caduceus Link relay<br/>sees only sealed bytes"]
     end
     subgraph Phone["Your phone"]
         C["Link core<br/>(Go, native library)"]
@@ -43,11 +43,11 @@ flowchart LR
 | Language model | PC | model publisher | Produces the text | Loaded by the inference server |
 | Strata | PC | third party | Runs the model, keeps conversation state so prompts are not read twice | OpenAI-style HTTP API on a loopback port |
 | Hermes Agent | PC | third party | The agent: chats, tools, skills, memory, approvals, speech in and out | Gateway API on a loopback port, one single-use ticket per request |
-| Caduceus agent | PC | this project | Keeps a link to the relay, admits paired phones, forwards their requests to Hermes | Encrypted session through the relay |
-| Caduceus relay | your server | this project | Introduces phone and PC and passes sealed bytes between them | One TCP port (default 47900) |
-| Caduceus app | phone | this project | Chat, pictures, voice conversation, notifications | n/a |
+| Caduceus Link agent | PC | this project | Keeps a link to the relay, admits paired phones, forwards their requests to Hermes | Encrypted session through the relay |
+| Caduceus Link relay | your server | this project | Introduces phone and PC and passes sealed bytes between them | One TCP port (default 47900) |
+| Caduceus Link app | phone | this project | Chat, pictures, voice conversation, notifications | n/a |
 
-Caduceus itself consists of the last three rows. The model, Strata and Hermes are separate products. Caduceus only ever talks to Hermes, so any model and any inference server that Hermes can use will work. The reference setup this was developed on is a local model served by Strata.
+Caduceus Link itself consists of the last three rows. The model, Strata and Hermes are separate products. Caduceus Link only ever talks to Hermes, so any model and any inference server that Hermes can use will work. The reference setup this was developed on is a local model served by Strata.
 
 ### Why a relay
 
@@ -55,17 +55,17 @@ A phone on a mobile network cannot reach a PC behind a home router, and the PC s
 
 ---
 
-## 2. Layers on the PC that Caduceus builds on
+## 2. Layers on the PC that Caduceus Link builds on
 
 ### 2.1 Language model and Strata
 
 - The model is a file of weights. Strata loads it and serves an OpenAI-style chat API on `127.0.0.1` (port 47831 in the reference setup).
 - Strata keeps the state of recent conversations. A new request that begins like an earlier one reuses that state instead of reading the whole prompt again. With an agent prompt of about 12,000 tokens this is the difference between an answer that starts in half a second and one that starts after eight to ten seconds.
-- Hermes is the one that talks to Strata in an ordinary chat. Caduceus itself asks Strata in two cases only: a "model only" chat, which goes past Hermes on purpose, and the wake-up call that has Strata load the model before a conversation.
+- Hermes is the one that talks to Strata in an ordinary chat. Caduceus Link itself asks Strata in two cases only: a "model only" chat, which goes past Hermes on purpose, and the wake-up call that has Strata load the model before a conversation.
 
 ### 2.2 Hermes Agent
 
-Hermes is the agent runtime. Caduceus uses these parts of it:
+Hermes is the agent runtime. Caduceus Link uses these parts of it:
 
 | Part of Hermes | Used for |
 |---|---|
@@ -80,7 +80,7 @@ Two properties of the gateway shape the design:
 - It listens on a loopback port that changes at every start.
 - It accepts a request only with a single-use ticket.
 
-Hermes ships a helper for programs that forward its port, `hermes gateway tickets --serve`. The Caduceus agent runs that helper and adds a ticket to every request. A paired phone therefore speaks plain HTTP and WebSocket through the encrypted link, and no Hermes credential ever leaves the PC.
+Hermes ships a helper for programs that forward its port, `hermes gateway tickets --serve`. The Caduceus Link agent runs that helper and adds a ticket to every request. A paired phone therefore speaks plain HTTP and WebSocket through the encrypted link, and no Hermes credential ever leaves the PC.
 
 The helper never starts Hermes. When it reports that no Hermes is running, for example after a restart of the PC, the agent runs `hermes gateway ensure`, the command Hermes has for this: it brings up the background part that the Hermes app would start, without the app's window, and does nothing when that part runs already. This takes about twenty seconds. A phone that asks in the meantime is told that Hermes is being started and tries again by itself. The agent also looks for Hermes as soon as it runs, so that Hermes is up before the first phone asks.
 
@@ -120,18 +120,30 @@ Every Noise message travels as a 2-byte length followed by the message. Inside t
 | Messages, pictures, voice | no | no | yes | yes |
 | Hermes tickets or passwords | no | no | no | yes |
 
-A paired phone can do in Hermes what you can do at the PC. Pairing is the security boundary, and a lost phone is removed in Caduceus Desktop.
+A paired phone can do in Hermes what you can do at the PC. Pairing is the security boundary, and a lost phone is removed in Caduceus Link Desktop.
 
 ### 3.4 Enrolling a PC with the relay
 
-`caduceus relay invite` prints a code (`cad-relay:…`) that carries the relay's address, its public key and a one-time enrollment token. The PC agent is initialised with it. Caduceus Desktop can also install and enrol the relay over SSH, or show the manual steps.
+`caduceus relay invite` prints a code (`cad-relay:…`) that carries the relay's address, its public key and a one-time enrollment token. The PC agent is initialised with it. Caduceus Link Desktop can also install and enrol the relay over SSH, or show the manual steps.
 
 ### 3.5 Pairing a phone
 
-1. Caduceus Desktop opens a pairing window (ten minutes by default) and shows a QR code. The code (`cad-pair:…`) carries the relay's address and key, the agent's public key and a one-time secret.
+1. Caduceus Link Desktop opens a pairing window (ten minutes by default) and shows a QR code. The code (`cad-pair:…`) carries the relay's address and key, the agent's public key and a one-time secret.
 2. The app scans it. The phone now knows the relay and the agent before it sends a single byte.
 3. In its first end-to-end handshake the phone presents the secret. The agent checks it inside the handshake, stores the phone's public key and closes the window.
 4. From then on the phone is admitted by its key alone. The secret is never used again.
+
+### 3.6 One phone, several PCs
+
+A phone can be paired with more than one PC, each with a Hermes of its own, and each behind the same relay or another one. The app uses one of them at a time.
+
+- **A pairing is a folder.** The phone makes a new key pair for every PC and keeps it, with the relay's address and both public keys, in a folder of its own. The PCs learn nothing about each other, and one PC cannot tell that the phone it sees is paired elsewhere.
+- **Adding a PC** is pairing again, from the settings. The link to the PC in use stays up while the new code is used. A code of a PC that is paired already replaces that pairing and adds nothing: the app knows the PC by its short ID.
+- **Going over to another PC** ends everything that ran for the one that is left: the link, a conversation, an answer being read. The core for the old PC reports nothing more, so a late event of the old PC cannot be taken for news of the new one. Then a core is made on the other folder and the link is started.
+- **What is kept for each PC apart:** the models it offers, the model picked for new chats, the temporary chats still to be erased there, and the pictures and audio fetched from it. The settings of the app itself are the same for all PCs. Chats with the model alone live on the phone and are listed with every PC.
+- **Choosing the PC:** in the settings, and at the top of the list of earlier chats, which then shows that PC's chats.
+- **Notifications** name the PC their chat is on. Tapping one goes over to that PC first.
+- **A limit:** only the PC in use is watched. A task that still runs on a PC that is left goes on there, but the phone is not told when it ends.
 
 ---
 
@@ -174,7 +186,7 @@ sequenceDiagram
 ```
 cmd/
   caduceus/            command line: relay, agent, and test clients (chat, say, listen, forward)
-  caduceus-desktop/    Caduceus Desktop for the PC
+  caduceus-desktop/    Caduceus Link Desktop for the PC
   libcaduceus/         the phone's native library (JNI entry points)
   aectest/             development tool for the echo canceller
 internal/
@@ -186,17 +198,17 @@ internal/
   core/                everything the phone does that is not a screen (see section 6)
   bridge/              the single doorway between the screens and the core
   ws/                  a small WebSocket client that runs over any connection
-  desktop/             Caduceus Desktop: local control page, tray icon, autostart, relay installer over SSH
+  desktop/             Caduceus Link Desktop: local control page, tray icon, autostart, relay installer over SSH
   aec/                 optional echo canceller (SpeexDSP), off by default
   e2etest/             tests that run relay, agent and client against a stand-in Hermes
 android/               the app (Kotlin, Jetpack Compose) and the script that builds the native library
 third_party/speexdsp/  the echo canceller's source, unchanged
 deploy/                a systemd unit for the relay
 docs/                  diagrams and the connection map
-tools/                 helpers for testing against a real Hermes
+tools/                 helpers for testing against a real Hermes; release.sh builds what a release hands out
 ```
 
-One language, Go, covers the relay, the agent, Caduceus Desktop and the whole non-visual half of the phone app. The same code that runs in the phone runs in the command line test clients, so most behaviour can be tested on a computer.
+One language, Go, covers the relay, the agent, Caduceus Link Desktop and the whole non-visual half of the phone app. The same code that runs in the phone runs in the command line test clients, so most behaviour can be tested on a computer.
 
 ---
 
@@ -250,6 +262,7 @@ The native boundary is five functions that carry bytes: `call`, `nextEvent`, `ne
 | Group | Operations |
 |---|---|
 | Set-up | `init`, `info`, `describe_code`, `pair`, `forget`, `start`, `stop`, `reconnect`, `state` |
+| Several PCs | `use` (go over to the pairing in another folder), `pair_in`, `info_in`, `forget_in` |
 | Hermes | `call` (any gateway method), `post`, `get_file`, `attach` |
 | Speech in | `transcribe`, `listen_start`, `listen_stop`, `listen_loud` |
 | Speech out | `speak`, `speak_start`, `speak_text`, `speak_done`, `speak_stop`, `speak_mode`, `phone_voices` |
@@ -361,7 +374,7 @@ flowchart LR
 - **A refused sentence does not stop the answer.** Speech services sometimes return nothing for a sentence. The piece is tried once more, then handed to the voice built into the phone, and the next piece continues normally.
 - **Voice and language need not match.** A voice returns nothing for text in a script it cannot read, for example an English voice given Russian. The core knows this from the voice's name and the letters of the text and sends such pieces straight to the phone's voice.
 - **The phone's own voice for everything** is a setting. It starts within a fraction of a second and needs no speech service.
-- **A voice made on the PC** is a setting of Caduceus Desktop. See 10.1.
+- **A voice made on the PC** is a setting of Caduceus Link Desktop. See 10.1.
 
 ### 7.5 Interrupting
 
@@ -403,11 +416,12 @@ When a long task fills the model's memory, Hermes replaces the earlier part of t
 
 | Setting | Stored in | Note |
 |---|---|---|
-| Pairing, keys | Phone and PC, each its own | Never leave the device |
+| Pairing, keys | Phone and PC, each its own | Never leave the device. A phone has one key for each PC it is paired with |
+| The paired PCs and which is in use | Phone | See 3.6 |
 | Language of the app, theme, colour | Phone | |
 | Hands-free, interrupt by voice, pause length, phone's own voice, notifications | Phone | |
 | Thinking level | The chat, in Hermes | Per chat |
-| Model of a chat | The chat, in Hermes | Per chat, fixed once the chat has begun. The pick for new chats is kept on the phone |
+| Model of a chat | The chat, in Hermes | Per chat, fixed once the chat has begun. The pick for new chats is kept on the phone, for each PC apart |
 | Allow cloud models | Phone | Off until the user turns it on: see 7.2c |
 | Allow a voice from the internet | Phone | Off until the user turns it on: see 10.1 |
 | Hermes's voice | Hermes on the PC | Changed from the app through `/api/config`; also applies at the PC. Used only when a voice from the internet is allowed |
@@ -415,9 +429,9 @@ When a long task fills the model's memory, Hermes replaces the earlier part of t
 
 ---
 
-## 10. Caduceus Desktop
+## 10. Caduceus Link Desktop
 
-Caduceus Desktop is the PC agent with a control window:
+Caduceus Link Desktop is the PC agent with a control window:
 
 - It serves a page to this PC only and opens it as a window without browser controls. Every request must carry a secret that is made fresh at each start, must be addressed to `127.0.0.1` and must not come from another web page.
 - It shows the state of the link and of Hermes, opens pairing and shows the QR code, lists paired phones, renames and removes them.
@@ -451,9 +465,9 @@ An app that meets an agent from before these paths gets 404 for them: it then ha
 
 ### 10.2 The voice made on the PC
 
-With the setting **Make the voice on this PC** in Caduceus Desktop the agent reads the answers itself. Measured on the test PC through the relay: 0.2 to 0.6 seconds for a piece, also while the model is writing, against two to three seconds for the default voice of Hermes.
+With the setting **Make the voice on this PC** in Caduceus Link Desktop the agent reads the answers itself. Measured on the test PC through the relay: 0.2 to 0.6 seconds for a piece, also while the model is writing, against two to three seconds for the default voice of Hermes.
 
-- **The engine is Piper**, a separate free program that runs on the processor. It is not part of Caduceus. It lives in the folder `voice` next to the agent's settings: a Python environment `venv` with the package `piper-tts`, and the voices in `voices`, one `.onnx` and one `.onnx.json` file each, named like `ru_RU-irina-medium`.
+- **The engine is Piper**, a separate free program that runs on the processor. It is not part of Caduceus Link. It lives in the folder `voice` next to the agent's settings: a Python environment `venv` with the package `piper-tts`, and the voices in `voices`, one `.onnx` and one `.onnx.json` file each, named like `ru_RU-irina-medium`.
 - **One helper stays running.** The agent starts `voice_worker.py` (kept inside the agent and written to that folder) once. It holds the voices in memory and takes requests on its standard input: a line of JSON in, a line of JSON and the raw sound out. The agent packs the sound as MP3 with `ffmpeg` when that is installed, 24000 samples a second and one channel like the default voice of Hermes, and sends it as WAV otherwise.
 - **The language of each piece is found out first** (`voicelang.go`). A voice given text in another language does not fall silent: it reads the foreign words by its own rules, and the result cannot be understood. The kind of letters tells Russian, Ukrainian, Chinese, Japanese and so on apart. Languages in Latin letters are told apart by their commonest little words and their own letters: English, German, French, Spanish, Italian, Portuguese, Dutch, Polish, Turkish. A name or a number has no language of its own and is read in the language spoken last.
 - **A language without a voice here is not read here.** The answer is `none`, and the phone goes down its list.
@@ -476,7 +490,7 @@ The language of the app, the language you speak to Hermes and the voice Hermes a
 | Part | How |
 |---|---|
 | Relay, agent, command line | `go build ./cmd/caduceus` |
-| Caduceus Desktop (Windows) | `go build -ldflags "-H=windowsgui" ./cmd/caduceus-desktop` |
+| Caduceus Link Desktop (Windows) | `go build -ldflags "-H=windowsgui" ./cmd/caduceus-desktop` |
 | Phone native library | `android/build-native.sh` (Go with cgo and the Android NDK, built as a shared library) |
 | App | Gradle, `:app:assembleDebug` |
 | App, to publish | Gradle, `:app:assembleRelease -Pslim=arm64-v8a`: small, not open to a debugger, and signed with the key that `local.properties` names under `signing.properties`. Without that entry the build stays unsigned. A phone that holds a debug build has to remove the app first, because the signature differs |
@@ -504,7 +518,7 @@ Test tools that need no phone:
 | Piper (`piper-tts`), not included | Optional voice made on the PC, run as a separate program | GPL 3.0 or later |
 | Piper voices, not included | Voices for it; each voice has its own terms | see each voice's model card |
 
-Caduceus itself is under the Apache License 2.0: see `LICENSE`. Please check each licence text before a release.
+Caduceus Link itself is under the Apache License 2.0: see `LICENSE`. Please check each licence text before a release.
 
 ---
 
@@ -518,4 +532,5 @@ Caduceus itself is under the Apache License 2.0: see `LICENSE`. Please check eac
 - The free speech service refuses sentences now and then, more often at some hours and for some voices. The phone's own voice covers those.
 - The first answer in a new chat can be late by eight to ten seconds when the inference server has to read the agent's prompt again.
 - The relay learns which IDs talk and when. It cannot read content.
+- A phone paired with several PCs is connected to one of them at a time.
 - iOS is not supported.

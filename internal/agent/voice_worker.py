@@ -1,4 +1,4 @@
-# The voice of Caduceus on the PC: text in, sound out, made here with Piper.
+# The voice of Caduceus Link on the PC: text in, sound out, made here with Piper.
 #
 # The agent starts this once and keeps it running, so a voice is read from disk a single time.
 # It speaks over its standard input and output:

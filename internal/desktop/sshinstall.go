@@ -39,7 +39,7 @@ const (
 // no access to the rest of the server.
 func unitFile(port int) string {
 	return `[Unit]
-Description=Caduceus relay (passes on end-to-end encrypted links between phones and PCs)
+Description=Caduceus Link Relay (passes on end-to-end encrypted links between phones and PCs)
 After=network-online.target
 Wants=network-online.target
 
@@ -349,7 +349,7 @@ func plan(p Probe, port int, openFirewall bool) []string {
 		verb = "Replace"
 	}
 	steps := []string{
-		fmt.Sprintf("%s the relay program at %s (about 4 MB)", verb, remoteBinary),
+		fmt.Sprintf("%s the relay program at %s (about 8 MB)", verb, remoteBinary),
 		"Write the service file " + remoteUnit,
 		fmt.Sprintf("Start the service %q on port %d and make it start with the server", serviceName, port),
 	}
@@ -375,8 +375,19 @@ func Check(ctx context.Context, t SSHTarget, port int, openFirewall bool) (Probe
 	if err != nil {
 		return Probe{}, errors.New("could not inspect the server: " + err.Error())
 	}
-	return parseProbe(out, port, openFirewall), nil
+	p := parseProbe(out, port, openFirewall)
+	if p.Arch != "" {
+		if _, err := relayBinaryFor(p.Arch); err != nil {
+			p.Problems = append(p.Problems, "The relay program for this server (caduceus-linux-"+p.Arch+") is not on this PC, so it cannot be installed or updated from here. "+
+				"It comes in the folder \"relay\" of the Caduceus Link Desktop download: keep that folder next to caduceus-desktop.exe. A relay that already runs on the server can still be used.")
+			p.Plan = nil
+		}
+	}
+	return p, nil
 }
+
+// relayBinaryFor is how the relay program is found. Tests put their own in its place.
+var relayBinaryFor = relayBinary
 
 // relayBinary finds the relay program for the server's processor type. It ships next to this program.
 func relayBinary(arch string) (string, error) {
@@ -394,7 +405,7 @@ func relayBinary(arch string) (string, error) {
 			return p, nil
 		}
 	}
-	return "", errors.New("the relay program " + name + " was not found next to this program")
+	return "", errors.New("the relay program " + name + " was not found. It comes in the folder \"relay\" of the download: keep that folder next to this program")
 }
 
 func fileExists(p string) bool {
@@ -463,7 +474,7 @@ func Install(ctx context.Context, t SSHTarget, o InstallOptions, say func(string
 		}
 		local := o.Binary
 		if local == "" {
-			if local, err = relayBinary(p.Arch); err != nil {
+			if local, err = relayBinaryFor(p.Arch); err != nil {
 				return "", err
 			}
 		}

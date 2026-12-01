@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="420" height="820" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" viewBox="0 0 420 820" role="img" aria-label="On the PC the language model is loaded by Strata, Hermes calls Strata, and Caduceus Desktop forwards requests to Hermes. Caduceus Desktop and the phone both dial out to a relay on your server. An end-to-end encrypted session runs from the phone's link core to Caduceus Desktop, through the relay.">
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="820" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" viewBox="0 0 420 820" role="img" aria-label="On the PC the language model is loaded by Strata, Hermes calls Strata, and Caduceus Link Desktop forwards requests to Hermes. Caduceus Link Desktop and the phone both dial out to a relay on your server. An end-to-end encrypted session runs from the phone's link core to Caduceus Link Desktop, through the relay.">
 <rect width="420" height="820" fill="#ffffff"/>
 <defs>
   <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -32,7 +32,7 @@
 <text x="200" y="302" font-size="11.5" fill="#17201f" fill-opacity="0.8">gateway API, ticket per request</text>
 
 <rect x="40" y="314" width="300" height="58" rx="10" fill="none" stroke="#17201f" stroke-width="1.4"/>
-<text x="190" y="339" text-anchor="middle" font-size="14" font-weight="600" fill="#17201f">Caduceus Desktop</text>
+<text x="190" y="339" text-anchor="middle" font-size="14" font-weight="600" fill="#17201f">Caduceus Link Desktop</text>
 <text x="190" y="358" text-anchor="middle" font-size="11.5" fill="#17201f" fill-opacity="0.7">PC agent: admits paired phones</text>
 
 <!-- PC dials out -->
@@ -43,7 +43,7 @@
 <rect x="8" y="446" width="404" height="110" rx="14" fill="#17201f" fill-opacity="0.04" stroke="#17201f" stroke-opacity="0.25"/>
 <text x="24" y="469" font-size="11" font-weight="600" letter-spacing="1.2" fill="#17201f" fill-opacity="0.65">YOUR SERVER</text>
 <rect x="40" y="480" width="300" height="58" rx="10" fill="none" stroke="#17201f" stroke-width="1.4"/>
-<text x="190" y="505" text-anchor="middle" font-size="14" font-weight="600" fill="#17201f">Caduceus relay</text>
+<text x="190" y="505" text-anchor="middle" font-size="14" font-weight="600" fill="#17201f">Caduceus Link Relay</text>
 <text x="190" y="524" text-anchor="middle" font-size="11.5" fill="#17201f" fill-opacity="0.7">passes sealed bytes it cannot read</text>
 
 <!-- phone dials out -->

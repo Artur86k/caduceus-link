@@ -42,7 +42,7 @@ import (
 //
 // What nobody on the PC reads, the phone reads with its own voice.
 //
-// The engine is Piper, a free program. It is not part of Caduceus: it lives in a folder "voice"
+// The engine is Piper, a free program. It is not part of Caduceus Link: it lives in a folder "voice"
 // next to the agent's settings, with a Python of its own ("venv") and the voices ("voices", one
 // ".onnx" file and one ".onnx.json" file each, named like "ru_RU-irina-medium").
 

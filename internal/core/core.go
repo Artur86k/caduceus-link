@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"caduceus/internal/client"
+	"caduceus/internal/keys"
 	"caduceus/internal/ws"
 )
 
@@ -63,6 +64,7 @@ type Core struct {
 	sink Sink
 
 	sinkMu sync.Mutex // keeps events in order
+	closed bool       // the app went over to another PC: nothing more is reported (guarded by sinkMu)
 
 	mu      sync.Mutex
 	state   string
@@ -124,7 +126,9 @@ func (c *Core) emit(v any) {
 		return
 	}
 	c.sinkMu.Lock()
-	c.sink.Event(string(b))
+	if !c.closed {
+		c.sink.Event(string(b))
+	}
 	c.sinkMu.Unlock()
 }
 
@@ -158,14 +162,70 @@ type Info struct {
 	Relay    string `json:"relay,omitempty"`
 	DeviceID string `json:"device_id,omitempty"`
 	Name     string `json:"name,omitempty"`
+	Agent    string `json:"agent,omitempty"` // the PC's short ID: the same PC has the same one in every pairing
 }
 
-func (c *Core) Info() Info {
-	cfg, err := client.Load(c.dir)
+func (c *Core) Info() Info { return InfoOf(c.dir) }
+
+// InfoOf tells what the pairing kept in dir is, whether or not a link is running on it.
+// A phone that is paired with several PCs keeps one folder for each.
+func InfoOf(dir string) Info {
+	cfg, err := client.Load(dir)
 	if err != nil {
 		return Info{}
 	}
-	return Info{Paired: true, PC: cfg.AgentName, Relay: cfg.RelayAddr, DeviceID: client.DeviceID(cfg), Name: cfg.Name}
+	return Info{
+		Paired: true, PC: cfg.AgentName, Relay: cfg.RelayAddr, DeviceID: client.DeviceID(cfg), Name: cfg.Name,
+		Agent: AgentID(cfg.AgentKey),
+	}
+}
+
+// AgentID is the short ID of a PC, made from its key as a pairing code or a saved pairing holds it.
+func AgentID(key string) string {
+	pub, err := keys.Decode(key)
+	if err != nil {
+		return ""
+	}
+	return keys.ID(pub)
+}
+
+// PairIn uses a pairing code once and saves the result in dir. No running link is touched, so
+// the app can pair with one more PC while it stays connected to the one in use.
+func PairIn(dir, code, deviceName string) (Info, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	_, s, err := client.Pair(ctx, dir, strings.TrimSpace(code), deviceName)
+	if err != nil {
+		return Info{}, err
+	}
+	s.Close()
+	return InfoOf(dir), nil
+}
+
+// ForgetIn deletes the pairing kept in dir, including this device's key for that PC.
+func ForgetIn(dir string) error { return client.Remove(dir) }
+
+// Close ends everything this core does, for good: listening, speaking, answers of the model
+// alone and the link. After it nothing more is reported, so that a late piece of work for the
+// PC that was left cannot be taken for news from the PC the app went over to.
+func (c *Core) Close() {
+	c.ListenStop()
+	c.SpeakStop()
+	c.mu.Lock()
+	raws := make([]context.CancelFunc, 0, len(c.raw))
+	for _, cancel := range c.raw {
+		raws = append(raws, cancel)
+	}
+	c.raw = nil
+	c.mu.Unlock()
+	for _, cancel := range raws {
+		cancel()
+	}
+	c.Stop()
+	c.sinkMu.Lock()
+	c.closed = true
+	c.sinkMu.Unlock()
+	c.transport.CloseIdleConnections()
 }
 
 // Pair uses a pairing code from the PC ("caduceus agent pair") once and saves the result.

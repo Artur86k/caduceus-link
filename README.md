@@ -2,17 +2,17 @@
 
 Talk to the AI agent on your own computer from your phone, anywhere: text, pictures, files and hands-free voice. Nothing of the conversation can be read outside your phone and your PC.
 
-Caduceus is a private link between an Android phone and [Hermes Agent](https://github.com/NousResearch/hermes-agent) running on a home PC. It has three parts, and you run all three yourself:
+Caduceus Link is a private link between an Android phone and [Hermes Agent](https://github.com/NousResearch/hermes-agent) running on a home PC. It has three parts, and you run all three yourself:
 
 | Part | Runs on | What it is |
 |---|---|---|
-| **Caduceus app** | Android phone, Android 8 or newer | Chat, pictures, files, voice conversation, notifications |
-| **Caduceus Desktop** | the PC that runs Hermes | A small program in the system tray. It admits paired phones and passes their requests to Hermes |
-| **Caduceus relay** | a small server with a public address | Introduces phone and PC and forwards sealed bytes between them. It cannot read them |
+| **Caduceus Link** | Android phone, Android 8 or newer | Chat, pictures, files, voice conversation, notifications |
+| **Caduceus Link Desktop** | the PC that runs Hermes | A small program in the system tray. It admits paired phones and passes their requests to Hermes |
+| **Caduceus Link Relay** | a small server with a public address | Introduces phone and PC and forwards sealed bytes between them. It cannot read them |
 
 There are no accounts, no passwords and no service of ours in between. The only server is your own.
 
-> **State.** This is a development version, 0.1.0-dev. It is used daily by its author on one PC, one relay and a handful of phones. There are no ready-made downloads yet: you build it from this source. Expect rough edges.
+> **State.** This is version 0.1.0, the first one handed out. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
 
 ---
 
@@ -24,8 +24,10 @@ There are no accounts, no passwords and no service of ours in between. The only 
 - [Kinds of chat](#kinds-of-chat)
 - [Voice](#voice)
 - [What you need](#what-you-need)
-- [Build](#build)
+- [Install from a release](#install-from-a-release)
 - [Set up](#set-up)
+- [Update and remove](#update-and-remove)
+- [Build](#build)
 - [What is in this repository](#what-is-in-this-repository)
 - [Known limits](#known-limits)
 - [Licence](#licence)
@@ -39,15 +41,15 @@ A deeper description of every layer is in [ARCHITECTURE.md](ARCHITECTURE.md). A 
 ```mermaid
 flowchart LR
     subgraph Phone["Your phone"]
-        U["Caduceus app<br/>screens (Kotlin)"]
+        U["Caduceus Link app<br/>screens (Kotlin)"]
         C["Link core<br/>(Go, native library)"]
         U <--> C
     end
     subgraph VPS["Your server"]
-        R["Caduceus relay<br/>one TCP port<br/>sees only sealed bytes"]
+        R["Caduceus Link Relay<br/>one TCP port<br/>sees only sealed bytes"]
     end
     subgraph PC["Your PC"]
-        A["Caduceus Desktop<br/>(the PC agent)"]
+        A["Caduceus Link Desktop<br/>(the PC agent)"]
         H["Hermes Agent<br/>chats, tools, memory"]
         S["Model server<br/>local or cloud"]
         A -- "this PC only,<br/>one ticket per request" --> H
@@ -60,11 +62,11 @@ flowchart LR
 
 A phone on a mobile network cannot reach a PC behind a home router, and the PC should not be open to the internet. So both sides dial **out** to a small relay that you control. The relay checks who is who, connects the two and copies bytes. The phone and the PC then set up their own encrypted session **through** it, with keys the relay never holds.
 
-Caduceus talks to Hermes and to nothing else. Any model and any model server that Hermes can use will work. It was developed with a local model on the PC, and it works the same with a cloud model set up in Hermes.
+Caduceus Link talks to Hermes and to nothing else. Any model and any model server that Hermes can use will work. It was developed with a local model on the PC, and it works the same with a cloud model set up in Hermes.
 
 The same picture as one column, from the model down to the screen:
 
-<p align="center"><img src="docs/structure.svg" width="420" alt="On the PC the language model is loaded by an inference server, Hermes calls it, and Caduceus Desktop forwards requests to Hermes. Caduceus Desktop and the phone both dial out to a relay on your server. An end-to-end encrypted session runs from the phone to Caduceus Desktop, through the relay."></p>
+<p align="center"><img src="docs/structure.svg" width="420" alt="On the PC the language model is loaded by an inference server, Hermes calls it, and Caduceus Link Desktop forwards requests to Hermes. Caduceus Link Desktop and the phone both dial out to a relay on your server. An end-to-end encrypted session runs from the phone to Caduceus Link Desktop, through the relay."></p>
 
 ### One request, step by step
 
@@ -72,7 +74,7 @@ The same picture as one column, from the model down to the screen:
 sequenceDiagram
     participant Ph as Phone
     participant Re as Relay
-    participant Ag as Caduceus Desktop
+    participant Ag as Caduceus Link Desktop
     participant He as Hermes
 
     Ag->>Re: connects at start and stays connected
@@ -97,11 +99,12 @@ sequenceDiagram
 - **Talk hands-free.** The phone hears when you start and stop speaking, the PC turns speech into text, and the answer is read aloud while it is still being written. You can interrupt by voice.
 - **Choose the model per chat.** A tap on the chat's title lists the models Hermes offers, marked local or cloud.
 - **Choose the kind of chat**: with Hermes's memory, without it, straight to the model, or temporary. See [Kinds of chat](#kinds-of-chat).
+- **Use several PCs.** One phone can be paired with more than one PC, each with its own Hermes. You pick the PC in the settings or above the list of chats. Each PC has its own key, chats and models.
 - **Set the thinking level** per chat, rename, put away and erase chats, take a message back.
 - **Get a notification** when a long task is done or Hermes needs an answer. No push service is involved.
 - **Seven languages** for the app's own words: English, German, Spanish, French, Russian, Ukrainian, Chinese.
 
-Caduceus Desktop on the PC:
+Caduceus Link Desktop on the PC:
 
 - Shows the state of the link and of Hermes, and starts Hermes's background part when it is not running.
 - Pairs a phone with a QR code, lists paired phones, renames and removes them.
@@ -116,7 +119,7 @@ Caduceus Desktop on the PC:
 ```mermaid
 flowchart LR
     P["Phone"] -- "leg 1: Noise XK" --> R["Relay"]
-    AG["Caduceus Desktop"] -- "leg 1: Noise XK" --> R
+    AG["Caduceus Link Desktop"] -- "leg 1: Noise XK" --> R
     P == "leg 2: Noise IK, end to end,<br/>carried through the relay as opaque bytes" ==> AG
 ```
 
@@ -134,7 +137,7 @@ Who can see what:
 | Hermes tickets and passwords | no | no | no | yes |
 
 - **Identity is a key pair.** Every phone, PC and relay makes one X25519 key pair at first start and keeps it on that device.
-- **Pairing is the boundary.** The PC shows a QR code that is valid for ten minutes and holds a one-time secret. The phone scans it and from then on is admitted by its key alone. A paired phone can do in Hermes what you can do at the PC. A lost phone is removed in Caduceus Desktop.
+- **Pairing is the boundary.** The PC shows a QR code that is valid for ten minutes and holds a one-time secret. The phone scans it and from then on is admitted by its key alone. A paired phone can do in Hermes what you can do at the PC. A lost phone is removed in Caduceus Link Desktop.
 - **Hermes is never exposed.** Its gateway stays on a loopback port of the PC. No Hermes credential leaves the PC.
 
 ### Nothing goes to a cloud service unless you allow it
@@ -156,7 +159,7 @@ One limit lies in Hermes and not in the app: the model that reads pictures for H
 
 ```mermaid
 flowchart TB
-    APP["Caduceus app"] --> K{"Kind of chat"}
+    APP["Caduceus Link app"] --> K{"Kind of chat"}
     K -- "Hermes chat" --> HM["Hermes, main profile<br/>tools, memory, skills"]
     K -- "Clean Hermes chat" --> HC["Hermes, profile 'clean'<br/>tools, no notes about you"]
     K -- "Temporary chat" --> HT["Hermes, profile 'clean', hidden<br/>erased from the PC when you leave"]
@@ -208,13 +211,39 @@ flowchart LR
 
 | | |
 |---|---|
-| **PC** | Windows, with [Hermes Agent](https://github.com/NousResearch/hermes-agent) installed and working. Tested with Hermes 0.23 |
+| **PC** | Windows 10 or 11, with [Hermes Agent](https://github.com/NousResearch/hermes-agent) installed and working: it answers you in its own window before you add the phone. Tested with Hermes 0.23. A web browser for the program's window: Edge, Chrome, Chromium or Brave |
 | **Server** | Any small Linux server with a public address and one free TCP port (default 47900). The relay is a single file and uses a few megabytes of memory |
 | **Phone** | Android 8 or newer |
-| **To build** | Go 1.22 or newer. For the app also: JDK 17, the Android SDK (platform 36) and the Android NDK |
-| **Optional** | `ffmpeg` and Piper on the PC, for the voice made on the PC |
+| **Optional** | Python 3.10 or newer with Piper, and `ffmpeg`, for [the voice made on the PC](#5-optional-the-voice-made-on-the-pc) |
+| **To build** | Go 1.24 or newer. For the app also: JDK 17, the Android SDK (platform 36) and the Android NDK |
 
-Caduceus Desktop has its tray icon and autostart on Windows only. The agent without a window, `caduceus agent run`, is plain Go and builds on Linux and macOS, but has been run on Windows only.
+Caduceus Link Desktop has its tray icon and autostart on Windows only. The agent without a window, `caduceus agent run`, is plain Go and builds on Linux and macOS, but has been run on Windows only.
+
+---
+
+## Install from a release
+
+The [Releases](../../releases) page has these files. `VERSION` stands for the number of the release.
+
+| File | For |
+|---|---|
+| `caduceus-link-desktop-VERSION-windows-x64.zip` | The PC. Caduceus Link Desktop, and in the folder `relay` the relay for Linux servers, which Desktop can install for you |
+| `caduceus-link-VERSION-android-arm64.apk` | The phone |
+| `caduceus-link-relay-VERSION-linux-amd64`, `...-linux-arm64` | The server, only when you install the relay by hand and without the zip |
+| `caduceus-VERSION-windows-x64.exe` | The command line: an agent without a window, and a test client |
+| `SHA256SUMS.txt` | Checksums of all of them |
+
+**On the PC**
+
+1. Unpack the zip into a folder that stays, for example `%LocalAppData%\Programs\Caduceus Link`. Keep the folder `relay` next to `caduceus-desktop.exe`.
+2. Start `caduceus-desktop.exe`. The programs are not code-signed yet, so Windows may say **Windows protected your PC**: choose **More info**, then **Run anyway**. To be sure the file is the one from this page, compare its checksum first: `Get-FileHash caduceus-link-desktop-VERSION-windows-x64.zip` in PowerShell, against the line in `SHA256SUMS.txt`.
+3. Go on with [Set up](#set-up).
+
+Nothing is installed into Windows: there is no installer and no administrator right is needed. The settings, this PC's key and the list of paired phones are kept in `%AppData%\caduceus`. The program listens on this PC only, so the Windows firewall does not ask.
+
+**On the phone**
+
+Open the `.apk` file on the phone and allow the installation when Android asks. In this version the app is signed with a development key, so Play Protect may ask once more.
 
 ---
 
@@ -233,7 +262,7 @@ go build -o bin/caduceus.exe ./cmd/caduceus
 # the relay, for a Linux server
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/caduceus-linux-amd64 ./cmd/caduceus
 
-# Caduceus Desktop for Windows
+# Caduceus Link Desktop for Windows
 go build -ldflags "-H=windowsgui" -o bin/caduceus-desktop.exe ./cmd/caduceus-desktop
 ```
 
@@ -251,6 +280,8 @@ cd android
 
 `android/build-native.sh` finds the NDK through `ANDROID_NDK_HOME`, or the newest one under the Android SDK. Gradle finds the SDK through `android/local.properties` (`sdk.dir=...`) or `ANDROID_HOME`.
 
+Everything a release hands out is built in one go with `bash tools/release.sh`: the zip for the PC with the relay inside, the relay files, the command line and the app, with their checksums, in `dist/`.
+
 A small build to hand out, signed with your own key:
 
 ```sh
@@ -267,13 +298,13 @@ It is signed when `android/local.properties` has a line `signing.properties=/pat
 sequenceDiagram
     actor You
     participant Srv as Your server
-    participant PC as Caduceus Desktop
+    participant PC as Caduceus Link Desktop
     participant Ph as Phone
 
-    You->>PC: start Caduceus Desktop
+    You->>PC: start Caduceus Link Desktop
     You->>PC: give the server's address and SSH login
     PC->>Srv: copies the relay, starts it, asks for an invite
-    Srv-->>PC: invite: address, relay key, one-time token
+    Srv-->>PC: invite: address, relay key, enrolment token
     Note over PC,Srv: the PC is now registered with the relay
     You->>PC: "Pair a phone"
     PC-->>You: QR code, valid ten minutes
@@ -284,25 +315,30 @@ sequenceDiagram
 
 ### 1. The relay, the easy way
 
-Start `caduceus-desktop.exe` on the PC, with `caduceus-linux-amd64` next to it. The window asks how to connect this PC to a relay. Choose **Install the relay on my server**, and give the server's address and an SSH login: root, or a user that may use `sudo` without a password. A password or a key file both work. Caduceus Desktop copies the relay over SSH, installs it as a service, opens the port and registers this PC. The password is used once and never stored.
+Start `caduceus-desktop.exe` on the PC. The window asks how to connect this PC to a relay. Choose **Install the relay on my server for me**, and give the server's address and an SSH login: root, or a user that may use `sudo` without a password. A password or a key file both work. Caduceus Link Desktop shows what it found and what it will do, then copies the relay over SSH, installs it as a service and registers this PC. The password is used once and never stored.
+
+- The relay program comes from the folder `relay` next to `caduceus-desktop.exe`, for x86-64 and for ARM64 servers. When you build from source, put `caduceus-linux-amd64` into that folder, or next to the exe.
+- The port is opened in the server's own firewall when that is `ufw`. Any other firewall, and the one in your hosting company's panel, you open yourself: TCP 47900.
 
 ### 1. The relay, by hand
 
-On the server:
+Copy the relay program and `caduceus-relay.service` to the server. Both are in the folder `relay` of the zip; in the source tree the service file is `deploy/caduceus-relay.service`. Then, on the server:
 
 ```sh
-sudo install -m 755 caduceus-linux-amd64 /usr/local/bin/caduceus
-sudo cp deploy/caduceus-relay.service /etc/systemd/system/
+sudo install -m 755 caduceus-linux-amd64 /usr/local/bin/caduceus     # caduceus-linux-arm64 on an ARM server
+sudo cp caduceus-relay.service /etc/systemd/system/
 sudo systemctl enable --now caduceus-relay
 # open TCP port 47900 in the firewall, then:
 sudo caduceus relay invite --public YOUR.SERVER.ADDRESS:47900 --state /var/lib/caduceus
 ```
 
-The last command prints an invite code that begins `cad-relay:`. Treat it like a password. Paste it into Caduceus Desktop under **Invite code**.
+The last command prints an invite code that begins `cad-relay:`. Paste it into Caduceus Link Desktop under **I have an invite code**. The same code registers every PC you add to this relay, and the command prints it again whenever you need it, so treat it like a password.
 
 ### 2. The PC
 
-Caduceus Desktop now shows **Connected** and the state of Hermes. It finds the `hermes` command by itself, and starts Hermes's background part when needed. In **Preferences** you can let it start with Windows.
+Caduceus Link Desktop now shows **Connected** and the state of Hermes. It starts Hermes's background part when needed. In **Preferences** you can let it start with Windows.
+
+It looks for the `hermes` command on the `PATH`, in `%LocalAppData%\hermes\bin`, in `.hermes\bin` and in `.local\bin` of your user folder. While Hermes is not found it keeps looking, so you can install Hermes after Caduceus Link Desktop. If Hermes is somewhere else, write its full path as `"hermes_command"` into `%AppData%\caduceus\agent.json` and start the program again.
 
 Without a window the same is done with:
 
@@ -314,9 +350,36 @@ caduceus agent pair          # shows the QR code in the terminal
 
 ### 3. The phone
 
-Install the app, open it and scan the QR code that Caduceus Desktop shows under **Pair a phone**. The app says **Connected to** and the name of your PC. That is all.
+Install the app, open it and scan the QR code that Caduceus Link Desktop shows under **Pair a phone**. The app says **Connected to** and the name of your PC. That is all.
 
-To use the clean and temporary kinds of chat, create a second Hermes profile named `clean`.
+To use the clean and temporary kinds of chat, create a second Hermes profile named `clean`: `hermes profile create clean`, then choose its model with `hermes -p clean model`.
+
+Your speech is turned into text by Hermes's own speech-to-text. To keep it on the PC, set that to a local model in Hermes's `config.yaml`: `stt.provider: local`.
+
+### 4. Another PC
+
+One phone can use several PCs, each with its own Hermes, and one relay serves them all.
+
+1. On the other PC, unpack and start Caduceus Link Desktop as above.
+2. Connect it to the relay you already have. Either choose **Install the relay on my server for me**, give the same SSH login, and after the check choose **Use the relay that is already there**: nothing is changed on the server. Or choose **I have an invite code** and paste the code of your relay.
+3. Choose **Pair a phone** there.
+4. In the app: **Settings**, **PCs**, **Add a PC**, and scan the code. The PCs you had stay paired. You change PC in the settings or above the list of chats.
+
+Each PC has its own key and its own list of phones. Do not copy `%AppData%\caduceus` from one PC to another: two PCs with one key would push each other off the relay.
+
+### 5. Optional: the voice made on the PC
+
+Without this the phone reads answers with its own voice. With it, the PC makes the voice with [Piper](https://github.com/OHF-Voice/piper1-gpl), a free program that runs on the processor and needs no internet. It goes into the folder `voice` inside the settings folder. In PowerShell:
+
+```powershell
+$v = "$env:APPDATA\caduceus\voice"
+py -m venv "$v\venv"
+& "$v\venv\Scripts\python.exe" -m pip install piper-tts
+mkdir "$v\voices"
+& "$v\venv\Scripts\python.exe" -m piper.download_voices en_US-lessac-medium --download-dir "$v\voices"
+```
+
+Add a voice for every language you speak with Hermes; the names are listed at [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices). A language without a voice here is read by the phone. Then switch on **Make the voice on this PC** in Caduceus Link Desktop. With `ffmpeg` on the `PATH` the sound travels as MP3, which is much smaller; without it as WAV. If `py` is not found, write `python` in its place. Tested with Python 3.13 and piper-tts 1.8.
 
 ### Trying it without a phone
 
@@ -330,12 +393,28 @@ caduceus client forward                      # Hermes's gateway on 127.0.0.1:912
 
 ---
 
+## Update and remove
+
+**Update.** Stop the running program first: click its icon next to the clock with the right mouse button and choose **Quit**. Put the new files over the old ones and start it again. Settings and pairings stay. Starting a newer program while the older one runs only tells you to close the older one. A newer relay is put on the server from Caduceus Link Desktop, under **Relay**, or by copying the file by hand and restarting the service.
+
+**Remove from the PC.** Switch off **Start with Windows** in the preferences, choose **Quit**, and delete the program's folder and `%AppData%\caduceus`. On each phone, unpair from that PC in the app's settings.
+
+**Remove the relay from the server.**
+
+```sh
+sudo systemctl disable --now caduceus-relay
+sudo rm /usr/local/bin/caduceus /etc/systemd/system/caduceus-relay.service
+sudo rm -rf /var/lib/private/caduceus /var/lib/caduceus
+```
+
+---
+
 ## What is in this repository
 
 ```
 cmd/
   caduceus/            command line: relay, agent, and test clients
-  caduceus-desktop/    Caduceus Desktop for the PC
+  caduceus-desktop/    Caduceus Link Desktop for the PC
   libcaduceus/         the phone's native library (JNI entry points)
   aectest/             development tool for the echo canceller
 internal/
@@ -344,17 +423,17 @@ internal/
   agent/               the PC agent: relay link, pairing, phones, Hermes tickets, local voice
   client/  core/       everything the phone does that is not a screen
   bridge/              the single doorway between the app's screens and the core
-  desktop/             Caduceus Desktop: control page, tray icon, autostart, relay installer
+  desktop/             Caduceus Link Desktop: control page, tray icon, autostart, relay installer
   aec/                 optional echo canceller (SpeexDSP), off by default
   e2etest/             tests that run relay, agent and client against a stand-in Hermes
 android/               the app (Kotlin, Jetpack Compose) and the script that builds the native library
 third_party/speexdsp/  the echo canceller's source, unchanged
 deploy/                a systemd unit for the relay
 docs/                  diagrams and the connection map
-tools/                 helpers for testing against a real Hermes
+tools/                 helpers for testing against a real Hermes; release.sh builds what a release hands out
 ```
 
-One language, Go, covers the relay, the PC agent, Caduceus Desktop and the whole non-visual half of the phone app. The code that runs in the phone also runs in the command line test client, so most behaviour can be tested on a computer.
+One language, Go, covers the relay, the PC agent, Caduceus Link Desktop and the whole non-visual half of the phone app. The code that runs in the phone also runs in the command line test client, so most behaviour can be tested on a computer.
 
 ```mermaid
 flowchart TB
@@ -377,12 +456,14 @@ flowchart TB
 
 ## Known limits
 
-- A development version. Run on a few Android phones, Android 8 to 17, with one PC and one relay.
+- An early version. Run on a few Android phones, Android 8 to 17, with one PC and one relay.
+- The programs are not code-signed, and there is no installer. The app is signed with a development key in this version; a later one signed with another key cannot be installed over it.
 - Voice interruption needs a phone that removes its own echo. Others fall back to tapping.
 - Words spoken over Hermes's voice are often misheard. An interruption stops Hermes reliably; a whole sentence spoken over it may not be understood.
 - Recognition quality depends on the Whisper model chosen in Hermes.
 - Piper and its voices have to be put in place by hand for now.
 - The model of a chat is fixed once the chat has begun.
+- With several PCs paired, the app is connected to one at a time. A task still running on another PC goes on, but the phone is not told when it ends.
 - The relay learns which IDs talk and when. It cannot read content.
 - No iOS app.
 
@@ -394,4 +475,4 @@ Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
 Third-party parts and their licences are listed in [ARCHITECTURE.md, section 13](ARCHITECTURE.md#13-third-party-components). The source of SpeexDSP's echo canceller is included unchanged under [third_party/speexdsp](third_party/speexdsp) with its own licence.
 
-Caduceus is an independent project. It is not affiliated with Hermes Agent or its makers, nor with the makers of any model, model server or speech engine it can work with.
+Caduceus Link is an independent project. It is not affiliated with Hermes Agent or its makers, nor with the makers of any model, model server or speech engine it can work with.

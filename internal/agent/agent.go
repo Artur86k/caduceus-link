@@ -242,6 +242,15 @@ func (a *Agent) housekeeping(ctx context.Context, sc *wire.SecureConn) {
 	}
 }
 
+// Refresh takes over settings that were just changed on disk, without waiting for the next look
+// at the file: a pairing code works the moment it is shown, and a removed phone is gone at once.
+func (a *Agent) Refresh() {
+	if c, err := a.store.Load(); err == nil {
+		a.adopt(c)
+		a.pushAllow()
+	}
+}
+
 func (a *Agent) modTimeSeen() time.Time {
 	a.mu.Lock()
 	defer a.mu.Unlock()

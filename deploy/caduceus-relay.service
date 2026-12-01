@@ -1,5 +1,5 @@
 [Unit]
-Description=Caduceus relay (private link between phones and Hermes on home PCs)
+Description=Caduceus Link Relay (private link between phones and Hermes on home PCs)
 After=network-online.target
 Wants=network-online.target
 

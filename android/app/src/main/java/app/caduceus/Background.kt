@@ -141,6 +141,18 @@ object Background {
 
     fun watching(): List<String> = watched.values.map { it.title.ifBlank { tr("Chat") } }
 
+    /**
+     * The app goes over to another PC. The chats watched so far are on the PC that is left, and
+     * nothing is heard of them from now on. A question of theirs can no longer be answered from
+     * its notification, so those are taken away; a finished answer stays and leads back to its PC.
+     */
+    fun forgetAll() {
+        val nm = app.getSystemService(NotificationManager::class.java)
+        for (session in watched.keys) nm.cancel(session.hashCode() xor 0x5a5a)
+        watched.clear()
+        refreshService()
+    }
+
     private fun refreshService() {
         if (watched.isEmpty()) {
             app.stopService(Intent(app, WaitService::class.java))
@@ -220,7 +232,7 @@ object Background {
     // ---- notifications ----
 
     private fun openIntent(session: String): PendingIntent {
-        val i = Intent(app, MainActivity::class.java).setAction(OPEN_SESSION).putExtra("session", session)
+        val i = Intent(app, MainActivity::class.java).setAction(OPEN_SESSION).putExtra("session", session).putExtra("pc", Pcs.active(app))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         return PendingIntent.getActivity(app, session.hashCode(), i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
@@ -267,7 +279,7 @@ object Background {
             fun action(choice: String): PendingIntent {
                 val i = Intent(app, AnswerReceiver::class.java).setAction("app.caduceus.ANSWER_$choice")
                     .putExtra("session", session).putExtra("prompt", approval.str("prompt_id")).putExtra("choice", choice)
-                    .putExtra("notification", id)
+                    .putExtra("notification", id).putExtra("pc", Pcs.active(app))
                 if (!approval.isNull("execution_generation")) i.putExtra("generation", approval.optLong("execution_generation"))
                 return PendingIntent.getBroadcast(app, id + choice.hashCode(), i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             }
@@ -344,8 +356,10 @@ class AnswerReceiver : BroadcastReceiver() {
         val session = intent.getStringExtra("session") ?: return
         val prompt = intent.getStringExtra("prompt") ?: return
         val choice = intent.getStringExtra("choice") ?: return
-        val pending = goAsync()
         context.getSystemService(NotificationManager::class.java).cancel(intent.getIntExtra("notification", 0))
+        // The question came from a PC that is not the one in use now: the answer would go to the wrong PC.
+        if (intent.hasExtra("pc") && intent.getStringExtra("pc") != Pcs.active(context)) return
+        val pending = goAsync()
         CoroutineScope(Dispatchers.Main.immediate).launch {
             val p = JSONObject().put("session_id", session).put("prompt_id", prompt).put("choice", choice)
             if (intent.hasExtra("generation")) p.put("execution_generation", intent.getLongExtra("generation", 0))

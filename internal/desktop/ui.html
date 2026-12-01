@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Caduceus</title>
+<title>Caduceus Link Desktop</title>
 <link rel="icon" type="image/png" href="/icon.png">
 <style>
 :root {
@@ -95,7 +95,7 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
   <header class="top">
     <img class="logo" src="/icon.png" alt="">
     <div class="grow">
-      <h1>Caduceus</h1>
+      <h1>Caduceus Link Desktop</h1>
       <div class="sub" id="tagline">Your phone's private line to Hermes on this PC</div>
     </div>
     <button class="quiet" id="help-toggle">Hide instructions</button>
@@ -116,7 +116,7 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
       <h2>Invite code</h2>
       <label for="invite">Code from the relay</label>
       <textarea id="invite" placeholder="cad-relay:..." spellcheck="false"></textarea>
-      <div class="help">The relay prints this code when it is installed, and again whenever you run <span class="mono">caduceus relay invite</span> on the server. Paste all of it, from <b>cad-relay:</b> to the last character. One code registers one PC.</div>
+      <div class="help">The relay prints this code when it is installed, and again whenever you run <span class="mono">caduceus relay invite</span> on the server. Paste all of it, from <b>cad-relay:</b> to the last character. The same code registers every PC you add to this relay, so keep it as safe as a password.</div>
       <label for="pcname1">Name of this PC, as your phone will show it</label>
       <input type="text" id="pcname1" maxlength="64">
       <div class="help">Any name you will recognise on the phone, for example "Home PC". You can change it later under Preferences.</div>
@@ -126,7 +126,7 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
 
     <div class="card hide" id="setup-manual">
       <h2>Install the relay yourself</h2>
-      <p class="sub">The relay program and its service file are in the folder of this program. Run these on this PC, with your server's address in place of YOUR-SERVER:</p>
+      <p class="sub">The relay program and its service file are in the folder <b>relay</b> next to this program. Open a terminal in that folder and run these, with your server's address in place of YOUR-SERVER. On an ARM server take <span class="mono">caduceus-linux-arm64</span>.</p>
       <pre id="manual-steps"></pre>
       <p class="sub">The last command prints the invite code. Open port 47900 for TCP in the server's firewall if it has one.</p>
       <div class="help">Run the commands one at a time in a terminal on this PC (PowerShell works). They copy the relay to the server, install it as a service and print the code. Then come back here and choose <b>I have the code now</b>.</div>
@@ -252,7 +252,7 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
           </div>
           <div class="setting">
             <div class="row"><span class="dot" id="d-hermes"></span><div class="grow"><b>Hermes</b><div class="sub" id="t-hermes"></div></div></div>
-            <div class="help">Green: Hermes Agent answers on this PC. Red: start Hermes. Caduceus only carries requests to Hermes; without it phones connect but get no answers.</div>
+            <div class="help">Green: Hermes Agent answers on this PC. Red: start Hermes. Caduceus Link Desktop only carries requests to Hermes; without it phones connect but get no answers.</div>
           </div>
           <div class="setting">
             <div class="row"><span class="dot" id="d-phones"></span><div class="grow"><b>Phones</b><div class="sub" id="t-phones"></div></div></div>
@@ -276,7 +276,7 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
         <div class="card">
           <h2>Pair a phone</h2>
           <div id="pair-idle">
-            <p class="sub">Shows a code for the Caduceus app. It works once and then expires.</p>
+            <p class="sub">Shows a code for the Caduceus Link app. It works once and then expires.</p>
             <button class="main" id="pair-start">Show pairing code</button>
           </div>
           <div id="pair-live" class="hide center">
@@ -293,7 +293,7 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
           <div class="error hide" id="pair-error"></div>
           <div class="help">
             <ol>
-              <li>Install the Caduceus app on the phone and open it.</li>
+              <li>Install the Caduceus Link app on the phone and open it.</li>
               <li>Click <b>Show pairing code</b> here.</li>
               <li>In the app tap <b>Scan the code</b> and point the camera at the square.</li>
             </ol>
@@ -328,7 +328,7 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
           <h2>Update the relay by hand</h2>
           <p class="sub">For people who would rather not give this program a login to the server.</p>
           <details id="manual2"><summary>Show the commands</summary><pre id="manual2-steps"></pre></details>
-          <div class="help">The commands copy the relay program from this PC's Caduceus folder to the server and restart the service. The last one prints an invite code, which you need only when registering another PC.</div>
+          <div class="help">The commands copy the relay program from this PC's Caduceus Link Desktop folder to the server and restart the service. The last one prints an invite code, which you need only when registering another PC.</div>
         </div>
 
         <div class="card">
@@ -352,7 +352,7 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
               <div class="grow"><b>Start with Windows</b><div class="sub">Runs in the background next to the clock, so the phone can reach Hermes whenever the PC is on.</div></div>
               <div class="switch"><input type="checkbox" id="autostart"><span></span></div>
             </div>
-            <div class="help">On: Caduceus starts when you sign in to Windows and shows only its icon next to the clock; click the icon to open this window. Off: you start it yourself. Caduceus starts Hermes when Hermes is not running, so nothing else has to be opened.</div>
+            <div class="help">On: Caduceus Link Desktop starts when you sign in to Windows and shows only its icon next to the clock; click the icon to open this window. Off: you start it yourself. Caduceus Link Desktop starts Hermes when Hermes is not running, so nothing else has to be opened.</div>
           </div>
           <div class="setting">
             <div class="row">
@@ -379,13 +379,13 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
         <div class="card">
           <h2>Activity log</h2>
           <pre id="log"></pre>
-          <div class="help">The latest things Caduceus did, newest at the bottom. It holds no message text and no passwords. Copy it when you ask someone for help with a problem. It starts empty each time Caduceus starts.</div>
+          <div class="help">The latest things Caduceus Link Desktop did, newest at the bottom. It holds no message text and no passwords. Copy it when you ask someone for help with a problem. It starts empty each time Caduceus Link Desktop starts.</div>
         </div>
         <div class="card">
           <h2>About</h2>
           <div class="sub" id="version"></div>
-          <p style="margin-top:12px"><button id="quit">Quit Caduceus</button></p>
-          <div class="help">Closing this window does not stop Caduceus: it keeps running next to the clock so phones can connect. <b>Quit Caduceus</b> stops it completely until you start it again.</div>
+          <p style="margin-top:12px"><button id="quit">Quit Caduceus Link Desktop</button></p>
+          <div class="help">Closing this window does not stop Caduceus Link Desktop: it keeps running next to the clock so phones can connect. <b>Quit Caduceus Link Desktop</b> stops it completely until you start it again.</div>
         </div>
       </section>
     </div>
@@ -519,7 +519,7 @@ async function sshCheck() {
   ssh.probe = p;
   const update = sshMode === "update";
   $("ssh-found").textContent = "Logged in. " + (p.os || "Linux") + ", " + (p.arch || "unknown processor") +
-    (p.installed ? (p.service_active ? ". A Caduceus relay is running there." : ". A Caduceus relay is installed there but not running.") : ". No relay there yet.");
+    (p.installed ? (p.service_active ? ". A Caduceus Link relay is running there." : ". A Caduceus Link relay is installed there but not running.") : ". No relay there yet.");
   $("ssh-problems").textContent = (p.problems || []).join(" ");
   const ok = !(p.problems && p.problems.length);
   show("ssh-plan-box", ok); show("ssh-install", ok);
@@ -586,7 +586,7 @@ function renderVoice(v) {
   $("voice-on").disabled = !v.installed;
   $("voice-on").checked = !!v.on && !!v.installed;
   if (!v.installed) {
-    $("voice-missing").textContent = "No voice is installed on this PC yet. It needs the free program Piper and at least one voice in the folder " + (v.folder || "") + ".";
+    $("voice-missing").textContent = "No voice is installed on this PC yet, so phones read answers with their own voice. A PC voice needs the free program Piper (in a Python environment, folder \"venv\") and at least one voice file (folder \"voices\"), both inside " + (v.folder || "the voice folder") + ". The README says how to set it up.";
     return;
   }
   const key = JSON.stringify([v.voices, v.chosen]);
@@ -651,9 +651,9 @@ $("reset").addEventListener("click", async () => {
   endPair(""); go("menu"); refresh();
 });
 $("quit").addEventListener("click", async () => {
-  if (!confirm("Quit Caduceus? Phones cannot reach Hermes until you start it again.")) return;
+  if (!confirm("Quit Caduceus Link Desktop? Phones cannot reach Hermes until you start it again.")) return;
   await api("/api/quit", {});
-  document.body.textContent = "Caduceus has been closed. You can close this window.";
+  document.body.textContent = "Caduceus Link Desktop has been closed. You can close this window.";
 });
 
 function dot(id, kind) { $(id).className = "dot " + kind; }
@@ -675,7 +675,7 @@ function fillSSH(s) {
 function render(s) {
   state = s;
   show("setup", !s.setup); show("home", !!s.setup);
-  $("version").textContent = "Caduceus Desktop " + s.version;
+  $("version").textContent = "Caduceus Link Desktop " + s.version;
   mountSSH(!!s.setup);
   fillSSH(s);
   if (!s.setup) {
@@ -745,7 +745,7 @@ function render(s) {
 
 async function refresh() {
   try { render(await api("/api/state")); $("tagline").textContent = "Your phone's private line to Hermes on this PC"; }
-  catch (err) { $("tagline").textContent = "Caduceus is not running. Start it again from the Start menu."; }
+  catch (err) { $("tagline").textContent = "Caduceus Link Desktop is not running. Start caduceus-desktop.exe again."; }
 }
 $("pcname1").addEventListener("input", () => { touched.n1 = true; });
 go("menu");

@@ -174,7 +174,11 @@ func (t *ticketer) readLocked(wait time.Duration) (helperLine, error) {
 
 func (t *ticketer) startLocked() error {
 	if t.command == "" {
-		return errors.New("the hermes command was not found on this PC")
+		// Hermes may have been installed after this program started: look again.
+		t.command = FindHermes()
+	}
+	if t.command == "" {
+		return errors.New("Hermes Agent was not found on this PC. Install it, or put the full path of the hermes program as \"hermes_command\" into agent.json in the settings folder")
 	}
 	cmd := exec.Command(t.command, "gateway", "tickets", "--serve")
 	cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8")
