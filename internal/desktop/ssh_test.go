@@ -28,6 +28,7 @@ type fakeBox struct {
 	addr     string
 	finger   string
 	password string
+	version  string // what the relay program on the server calls itself
 
 	mu        sync.Mutex
 	logins    int // password attempts seen
@@ -137,7 +138,8 @@ func (b *fakeBox) exec(cmd string, stdin []byte) (string, int) {
 			o.WriteString("sudo=1\n")
 		}
 		if b.binary != nil {
-			o.WriteString("installed=1\n")
+			sum := sha256.Sum256(b.binary)
+			fmt.Fprintf(&o, "installed=1\nsum=%x\nrelayver=%s\n", sum, b.version)
 		}
 		state, listen := "inactive", "0"
 		if b.active {
@@ -403,6 +405,32 @@ func TestBadPublicAddressIsRefusedLocally(t *testing.T) {
 	}
 	if len(b.commands) != 0 {
 		t.Fatal("a bad address reached the server")
+	}
+}
+
+// "Update the relay" has nothing to do when the server already runs the program this PC brings,
+// and says which version is there when it is another one.
+func TestCheckTellsWhenTheRelayIsUpToDate(t *testing.T) {
+	b := newFakeBox(t)
+	bin, data := localBinary(t)
+	old := relayBinaryFor
+	relayBinaryFor = func(string) (string, error) { return bin, nil }
+	defer func() { relayBinaryFor = old }()
+
+	b.binary, b.unit, b.active, b.version = []byte("an older program"), "unit", true, "0.1.0"
+	p, err := Check(context.Background(), b.target(), DefaultRelayPort, false)
+	if err != nil || p.UpToDate || p.InstalledVersion != "0.1.0" {
+		t.Fatalf("an older relay: %+v, err %v", p, err)
+	}
+	b.binary, b.version = data, "0.1.2"
+	p, err = Check(context.Background(), b.target(), DefaultRelayPort, false)
+	if err != nil || !p.UpToDate || p.InstalledVersion != "0.1.2" || len(p.Problems) != 0 {
+		t.Fatalf("the same relay: %+v, err %v", p, err)
+	}
+	// What is not a version number is not shown as one.
+	b.version = "sh: not found; rm -rf"
+	if p, _ = Check(context.Background(), b.target(), DefaultRelayPort, false); p.InstalledVersion != "" {
+		t.Fatalf("version taken from %q: %q", b.version, p.InstalledVersion)
 	}
 }
 

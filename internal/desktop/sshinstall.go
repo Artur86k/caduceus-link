@@ -275,19 +275,24 @@ func run(ctx context.Context, c *ssh.Client, cmd string, stdin io.Reader, limit 
 
 // Probe is what was found on the server, without changing anything there.
 type Probe struct {
-	Arch           string   `json:"arch"` // amd64 or arm64, empty when unsupported
-	OS             string   `json:"os"`
-	Root           bool     `json:"root"`
-	Sudo           bool     `json:"sudo"`
-	Systemd        bool     `json:"systemd"`
-	Installed      bool     `json:"installed"`
-	ServiceActive  bool     `json:"service_active"`
-	ServiceEnabled bool     `json:"service_enabled"`
-	PortInUse      bool     `json:"port_in_use"` // by something that is not our relay
-	Firewall       bool     `json:"firewall"`    // ufw is switched on
-	FirewallOpen   bool     `json:"firewall_open"`
-	Problems       []string `json:"problems"` // reasons the installer cannot run
-	Plan           []string `json:"plan"`     // what Install would do, in order
+	Arch           string `json:"arch"` // amd64 or arm64, empty when unsupported
+	OS             string `json:"os"`
+	Root           bool   `json:"root"`
+	Sudo           bool   `json:"sudo"`
+	Systemd        bool   `json:"systemd"`
+	Installed      bool   `json:"installed"`
+	ServiceActive  bool   `json:"service_active"`
+	ServiceEnabled bool   `json:"service_enabled"`
+	PortInUse      bool   `json:"port_in_use"` // by something that is not our relay
+	Firewall       bool   `json:"firewall"`    // ufw is switched on
+	FirewallOpen   bool   `json:"firewall_open"`
+	// InstalledVersion is the version the relay program on the server names, "" when unknown.
+	InstalledVersion string `json:"installed_version"`
+	// UpToDate says the relay program on the server is, byte for byte, the one this PC would copy.
+	UpToDate  bool     `json:"up_to_date"`
+	remoteSum string   // SHA-256 of the program on the server
+	Problems  []string `json:"problems"` // reasons the installer cannot run
+	Plan      []string `json:"plan"`     // what Install would do, in order
 }
 
 func probeScript(port int) string {
@@ -298,6 +303,8 @@ echo uid=$(id -u)
 command -v systemctl >/dev/null 2>&1 && echo systemd=1
 S=""; if [ "$(id -u)" != 0 ]; then S="sudo -n"; sudo -n true 2>/dev/null && echo sudo=1; fi
 [ -x ` + remoteBinary + ` ] && echo installed=1
+[ -x ` + remoteBinary + ` ] && echo "sum=$(sha256sum ` + remoteBinary + ` 2>/dev/null | cut -d' ' -f1)"
+[ -x ` + remoteBinary + ` ] && echo "relayver=$(` + remoteBinary + ` 2>&1 | head -1 | cut -d' ' -f2)"
 echo "active=$(systemctl is-active ` + serviceName + ` 2>/dev/null)"
 echo "enabled=$(systemctl is-enabled ` + serviceName + ` 2>/dev/null)"
 echo "listen=$( (ss -ltnH 2>/dev/null || true) | grep -c ":` + p + ` ")"
@@ -323,6 +330,13 @@ func parseProbe(out string, port int, openFirewall bool) Probe {
 		p.Arch = "arm64"
 	}
 	p.PortInUse = kv["listen"] != "" && kv["listen"] != "0" && !p.ServiceActive
+	// Run without a command the relay program names itself: "caduceus 0.1.2 - ...".
+	if versionWord.MatchString(kv["relayver"]) {
+		p.InstalledVersion = kv["relayver"]
+	}
+	if sumWord.MatchString(kv["sum"]) {
+		p.remoteSum = kv["sum"]
+	}
 
 	if p.Arch == "" {
 		p.Problems = append(p.Problems, "This server's processor type ("+kv["arch"]+") is not supported. The relay is built for x86-64 and ARM64.")
@@ -377,6 +391,12 @@ func Check(ctx context.Context, t SSHTarget, port int, openFirewall bool) (Probe
 	}
 	p := parseProbe(out, port, openFirewall)
 	if p.Arch != "" {
+		if local, err := relayBinaryFor(p.Arch); err == nil {
+			if data, err := os.ReadFile(local); err == nil && p.Installed && p.remoteSum != "" {
+				sum := sha256.Sum256(data)
+				p.UpToDate = hex.EncodeToString(sum[:]) == p.remoteSum
+			}
+		}
 		if _, err := relayBinaryFor(p.Arch); err != nil {
 			p.Problems = append(p.Problems, "The relay program for this server (caduceus-linux-"+p.Arch+") is not on this PC, so it cannot be installed or updated from here. "+
 				"It comes in the folder \"relay\" of the Caduceus Link Desktop download: keep that folder next to caduceus-desktop.exe. A relay that already runs on the server can still be used.")
@@ -385,6 +405,11 @@ func Check(ctx context.Context, t SSHTarget, port int, openFirewall bool) (Probe
 	}
 	return p, nil
 }
+
+var (
+	versionWord = regexp.MustCompile(`^[0-9][0-9A-Za-z.+-]{0,30}$`)
+	sumWord     = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
 
 // relayBinaryFor is how the relay program is found. Tests put their own in its place.
 var relayBinaryFor = relayBinary

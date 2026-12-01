@@ -221,7 +221,7 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
           </div>
         </div>
         <div class="error hide" id="ssh-error3"></div>
-        <p><button class="main" id="ssh-install">Install</button> <button class="hide" id="ssh-reuse">Use the relay that is already there</button> <button id="ssh-back2">Back</button></p>
+        <p><button class="main" id="ssh-install">Install</button> <button class="hide" id="ssh-reuse">Use the relay that is already there</button> <button class="hide" id="ssh-again">Install it again anyway</button> <button id="ssh-back2">Back</button></p>
         <div class="help">Read the list. These steps, and nothing else, run on the server when you press the button. Other programs on the server are not touched.</div>
       </div>
 
@@ -530,20 +530,29 @@ async function sshCheck() {
   const p = await api("/api/ssh/check", sshTarget());
   ssh.probe = p;
   const update = sshMode === "update";
+  let version = "";
+  if (p.installed && p.up_to_date) version = " It is the same relay program this PC brings" + (p.installed_version ? ", version " + p.installed_version : "") + ": there is nothing to update.";
+  else if (p.installed && p.installed_version) version = " It is version " + p.installed_version + "; this PC brings version " + appVersion + ".";
+  else if (p.installed) version = " It is another build than the one this PC brings.";
   $("ssh-found").textContent = "Logged in. " + (p.os || "Linux") + ", " + (p.arch || "unknown processor") +
-    (p.installed ? (p.service_active ? ". A Caduceus Link relay is running there." : ". A Caduceus Link relay is installed there but not running.") : ". No relay there yet.");
+    (p.installed ? (p.service_active ? ". A Caduceus Link relay is running there." : ". A Caduceus Link relay is installed there but not running.") : ". No relay there yet.") + version;
   $("ssh-problems").textContent = (p.problems || []).join(" ");
   const ok = !(p.problems && p.problems.length);
-  show("ssh-plan-box", ok); show("ssh-install", ok);
+  // An update of a relay that is already the same one: nothing is offered unless the person asks for it.
+  const same = ok && update && p.installed && p.up_to_date && p.service_active && !sshAgain;
+  show("ssh-plan-box", ok && !same); show("ssh-install", ok && !same); show("ssh-again", same);
   const list = $("ssh-plan"); list.textContent = "";
   for (const line of p.plan || []) { const li = document.createElement("li"); li.textContent = line; list.appendChild(li); }
   show("ssh-fw-row", ok && p.firewall && !p.firewall_open);
   show("ssh-reuse", !update && p.installed && p.service_active);
-  $("ssh-install").textContent = update ? (p.installed ? "Update the relay" : "Install the relay") : (p.installed ? "Reinstall" : "Install");
+  $("ssh-install").textContent = update ? (p.installed ? (p.up_to_date ? "Install it again" : "Update the relay") : "Install the relay") : (p.installed ? "Reinstall" : "Install");
 }
+let sshAgain = false;
+$("ssh-again").addEventListener("click", () => { sshAgain = true; sshCheck().catch(err => setError("ssh-error3", err)); });
 $("ssh-trust").addEventListener("click", async e => {
   setError("ssh-error2");
   busy(e.target, true, "Logging in…");
+  sshAgain = false;
   try { await sshCheck(); sshStep("plan-step"); } catch (err) { setError("ssh-error2", err); }
   busy(e.target, false, "This is my server");
 });
@@ -685,10 +694,12 @@ function fillSSH(s) {
 }
 
 let wordsForLinux = false;
+let appVersion = "";
 function render(s) {
   state = s;
   show("setup", !s.setup); show("home", !!s.setup);
   $("version").textContent = "Caduceus Link Desktop " + s.version;
+  appVersion = s.version;
   mountSSH(!!s.setup);
   fillSSH(s);
   if (!s.setup) {

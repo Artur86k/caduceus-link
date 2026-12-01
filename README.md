@@ -12,7 +12,7 @@ Caduceus Link is a private link between an Android phone and [Hermes Agent](http
 
 There are no accounts, no passwords and no service of ours in between. The only server is your own.
 
-> **State.** This is version 0.1.2, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
+> **State.** This is version 0.1.3, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
 
 ---
 
@@ -411,7 +411,7 @@ caduceus client forward                      # Hermes's gateway on 127.0.0.1:912
 
 ## Update and remove
 
-**Update.** Stop the running program first: click its icon next to the clock with the right mouse button and choose **Quit**. Put the new files over the old ones and start it again. Settings and pairings stay. Starting a newer program while the older one runs only tells you to close the older one. A newer relay is put on the server from Caduceus Link Desktop, under **Relay**, or by copying the file by hand and restarting the service.
+**Update.** Stop the running program first: click its icon next to the clock with the right mouse button and choose **Quit**. Put the new files over the old ones and start it again. Settings and pairings stay. Starting a newer program while the older one runs only tells you to close the older one. A newer relay is put on the server from Caduceus Link Desktop, under **Relay**: after the check it says which version runs on the server, and that there is nothing to update when it is already the one this PC brings. Or copy the file by hand and restart the service.
 
 **Remove from the PC.** Switch off **Start with Windows** in the preferences, choose **Quit**, and delete the program's folder and `%AppData%\caduceus`. On each phone, unpair from that PC in the app's settings.
 
