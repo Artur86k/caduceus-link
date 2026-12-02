@@ -12,10 +12,16 @@ cd "$(dirname "$0")/.."
 
 V=$(sed -n 's/^\tversion = "\(.*\)"$/\1/p' cmd/caduceus-desktop/main.go)
 [ -n "$V" ] || { echo "no version found in cmd/caduceus-desktop/main.go"; exit 1; }
-# The version is written in five places. They have to agree.
-for f in cmd/caduceus/main.go internal/bridge/bridge.go android/app/src/main/java/app/caduceus/OtherScreens.kt android/app/build.gradle.kts; do
+# The version is written in six places. They have to agree.
+for f in cmd/caduceus/main.go internal/bridge/bridge.go android/app/src/main/java/app/caduceus/OtherScreens.kt android/app/build.gradle.kts cmd/caduceus-desktop/caduceus.rc; do
   grep -q "\"$V\"" "$f" || { echo "version $V is not what $f says"; exit 1; }
 done
+# The Windows program file carries its name and version in rsrc_windows_amd64.syso, made from caduceus.rc.
+syso_says_version() {
+  python -I -c "import sys; sys.exit(0 if sys.argv[1].encode('utf-16-le') in open('cmd/caduceus-desktop/rsrc_windows_amd64.syso','rb').read() else 1)" "$V"
+}
+syso_says_version || bash tools/mkres.sh
+syso_says_version || { echo "cmd/caduceus-desktop/rsrc_windows_amd64.syso does not say version $V: run tools/mkres.sh"; exit 1; }
 echo "== Caduceus Link $V"
 
 OUT="dist/$V"

@@ -4,7 +4,7 @@ Caduceus Link lets you talk to an AI agent that runs on your own computer from y
 
 This document describes every layer, from the language model on the PC to the app on the phone, and how they fit together. It is written for people who want to run, review or change the software.
 
-Version described: 0.1.4.
+Version described: 0.1.5.
 
 ---
 
@@ -433,11 +433,12 @@ When a long task fills the model's memory, Hermes replaces the earlier part of t
 
 Caduceus Link Desktop is the PC agent with a control window:
 
-- It serves a page to this PC only and opens it as a window without browser controls. Every request must carry a secret that is made fresh at each start, must be addressed to `127.0.0.1` and must not come from another web page.
+- It serves a page to this PC only and shows it in a window of its own (on Windows; see below) or in a browser window without browser controls. Every request must carry a secret that is made fresh at each start, must be addressed to `127.0.0.1` and must not come from another web page.
 - It shows the state of the link and of Hermes, opens pairing and shows the QR code, lists paired phones, renames and removes them.
 - It can install the relay on a server over SSH, or show the steps to do it by hand. Once the PC is registered, the same form updates or repairs the relay on that server without touching the registration or the pairings. The server address, user name and port are remembered; the password never is.
 - The window has five parts: Overview, Phones, Relay, Preferences, Log and about. Every setting has a short instruction under it, which one button hides or shows.
-- Its icons are made from one picture: the tray icon, the window icon, and `caduceus.ico`, which `llvm-windres` turns into the `.syso` file that gives the program file its icon.
+- Its icons are made from one picture: the tray icon, the window icon, and `caduceus.ico`. `tools/mkres.sh` turns `caduceus.rc` into the `.syso` file that gives the Windows program file its icon, name and version; the name is what the taskbar shows.
+- On Windows the window is the program's own (`ownwindow_windows.go`). The page is drawn by WebView2, reached through `go-webview2`, inside a plain Win32 window. That window lives in a second process, the same program started with `--window`, which reads the page's address and key from the settings folder instead of the command line. The process that serves the phones never draws: a fault in the window cannot stop it, and when the window is closed the process ends and nothing of the browser part stays in memory. The browser part runs with `--disable-gpu`, because a PC that runs a language model needs all its video memory. Reload, developer tools and the other browser keys are switched off. A window that fails within its first 20 seconds, and a PC without WebView2, get the page in a browser window, as on Linux. The window's place and size are remembered in `window-place.json`.
 - It lives in the system tray and can start with Windows.
 - On Linux the same is done with what a desktop installation has. A menu entry (from the package, or written for the user when the program runs unpacked) and the window class `caduceus-link-desktop` give the window its own icon in the dock, although a Chromium-type browser draws it. The icon in the top bar is a StatusNotifierItem with a two-line menu, served over D-Bus by a small Python helper kept inside the program. Starting at login is a file in `~/.config/autostart`. Messages and the file dialog are `zenity`. Each of these is left out quietly where its tool is missing.
 - It lets a phone talk to the model alone. For a chat of the kind "model only" the app sends the whole conversation to `POST /caduceus/model/chat`. The agent answers this itself: it finds the model server in Hermes's settings and, only if that server is on the same PC, passes the conversation on and streams the answer back. Hermes never sees such a chat, and it is kept on the phone only.
@@ -491,7 +492,7 @@ The language of the app, the language you speak to Hermes and the voice Hermes a
 | Part | How |
 |---|---|
 | Relay, agent, command line | `go build ./cmd/caduceus` |
-| Caduceus Link Desktop (Windows) | `go build -ldflags "-H=windowsgui" ./cmd/caduceus-desktop` |
+| Caduceus Link Desktop (Windows) | `go build -ldflags "-H=windowsgui" ./cmd/caduceus-desktop`; after a change of version, `tools/mkres.sh` first |
 | Phone native library | `android/build-native.sh` (Go with cgo and the Android NDK, built as a shared library) |
 | App | Gradle, `:app:assembleDebug` |
 | App, to publish | Gradle, `:app:assembleRelease -Pslim=arm64-v8a`: small, not open to a debugger, and signed with the key that `local.properties` names under `signing.properties`. Without that entry the build stays unsigned. A phone that holds a debug build has to remove the app first, because the signature differs |
@@ -513,6 +514,8 @@ Test tools that need no phone:
 | hashicorp/yamux | Streams inside a session | MPL 2.0 |
 | golang.org/x/crypto | Cryptographic primitives, SSH for the relay installer | BSD 3-Clause |
 | mdp/qrterminal | QR code in the terminal | MIT |
+| jchv/go-webview2, jchv/go-winloader | The program's own window on Windows | MIT |
+| WebView2Loader.dll (Microsoft), inside go-webview2 | Finds WebView2 on the PC | BSD 3-Clause |
 | ZXing core | Reading the QR code on the phone | Apache 2.0 |
 | AndroidX, Jetpack Compose, Kotlin coroutines | The app's screens | Apache 2.0 |
 | SpeexDSP | Optional echo canceller | BSD 3-Clause |

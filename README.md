@@ -12,7 +12,7 @@ Caduceus Link is a private link between an Android phone and [Hermes Agent](http
 
 There are no accounts, no passwords and no service of ours in between. The only server is your own.
 
-> **State.** This is version 0.1.4, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
+> **State.** This is version 0.1.5, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
 
 ---
 
@@ -212,7 +212,7 @@ flowchart LR
 
 | | |
 |---|---|
-| **PC** | Windows 10 or 11, or Linux with a desktop (tried on Ubuntu 24.04), with [Hermes Agent](https://github.com/NousResearch/hermes-agent) installed and working: it answers you in its own window before you add the phone. Tested with Hermes 0.23. A web browser for the program's window: Edge, Chrome, Chromium or Brave |
+| **PC** | Windows 10 or 11, or Linux with a desktop (tried on Ubuntu 24.04), with [Hermes Agent](https://github.com/NousResearch/hermes-agent) installed and working: it answers you in its own window before you add the phone. Tested with Hermes 0.23. The program's window needs Microsoft Edge WebView2 on Windows, which Windows 11 has and Windows 10 gets with Edge, and a Chromium-type browser on Linux |
 | **Server** | Any small Linux server with a public address and one free TCP port (default 47900). The relay is a single file and uses a few megabytes of memory |
 | **Phone** | Android 8 or newer |
 | **Optional** | Python 3.10 or newer with Piper, and `ffmpeg`, for [the voice made on the PC](#5-optional-the-voice-made-on-the-pc) |
@@ -243,6 +243,9 @@ The [Releases](../../releases) page has these files. `VERSION` stands for the nu
 3. Go on with [Set up](#set-up).
 
 Nothing is installed into Windows: there is no installer and no administrator right is needed. The settings, this PC's key and the list of paired phones are kept in `%AppData%\caduceus`. The program listens on this PC only, so the Windows firewall does not ask.
+
+- The window is the program's own. Its page is drawn by Microsoft Edge WebView2, which is part of Windows 11 and comes to Windows 10 with Edge. It uses no video memory, and closing the window ends everything that drew it; the program itself stays next to the clock.
+- On a PC without WebView2, or when it fails, the page opens as a window of Edge, Chrome, Chromium or Brave instead. To ask for that yourself, set the environment variable `CADUCEUS_WINDOW=browser`.
 
 **On a Linux PC**
 

@@ -5,5 +5,11 @@ This product includes the echo canceller of SpeexDSP 1.2.1 (third_party/speexdsp
 Copyright Jean-Marc Valin, Xiph.Org Foundation and others, under a BSD-style licence:
 see third_party/speexdsp/COPYING.
 
+Caduceus Link Desktop for Windows includes go-webview2, Copyright (c) 2020 John Chadwick, some
+portions Copyright (c) 2017 Serge Zaitsev, under the MIT licence, and with it WebView2Loader.dll
+of the Microsoft Edge WebView2 SDK, Copyright (C) Microsoft Corporation, under a BSD-style licence:
+https://github.com/jchv/go-webview2/blob/master/LICENSE and
+https://github.com/jchv/go-webview2/blob/master/webviewloader/sdk/LICENSE.txt
+
 Programs built from this source link the libraries named in ARCHITECTURE.md, section 13,
 each under its own licence.

@@ -43,9 +43,18 @@ func browsers() []string {
 	return out
 }
 
-// OpenWindow shows the page as its own window. The browser gets a profile folder of its own, so
-// the window shares no cookies, history or extensions with the user's everyday browsing.
+// OpenWindow shows the program's window. On Windows that is a window of its own, see
+// ownwindow_windows.go; where there is none, a browser shows the page as a window.
 func OpenWindow(url, dataDir string) error {
+	if openOwnWindow(dataDir, func() { openInBrowser(url, dataDir) }) {
+		return nil
+	}
+	return openInBrowser(url, dataDir)
+}
+
+// openInBrowser shows the page as a window of a browser. The browser gets a profile folder of its
+// own, so the window shares no cookies, history or extensions with the user's everyday browsing.
+func openInBrowser(url, dataDir string) error {
 	profile := filepath.Join(dataDir, "window")
 	for _, exe := range browsers() {
 		if _, err := os.Stat(exe); err != nil {

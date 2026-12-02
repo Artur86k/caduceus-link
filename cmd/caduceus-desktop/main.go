@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	version = "0.1.4"
+	version = "0.1.5"
 	title   = "Caduceus Link Desktop"
 )
 
@@ -29,6 +29,7 @@ func main() {
 	dir := flags.String("dir", agent.DefaultDir(), "settings folder")
 	background := flags.Bool("background", false, "start without opening the window")
 	showVersion := flags.Bool("version", false, "show the version and stop")
+	window := flags.Bool("window", false, "be the window of the program that already runs (used by the program itself)")
 	if err := flags.Parse(os.Args[1:]); err != nil {
 		desktop.Alert(title, title+" "+version+"\n\n"+err.Error()+"\n\nOptions:\n  --dir FOLDER    settings folder (default "+agent.DefaultDir()+")\n  --background    start without opening the window\n  --version       show the version")
 		os.Exit(2)
@@ -38,7 +39,12 @@ func main() {
 		return
 	}
 
+	if *window {
+		os.Exit(desktop.RunOwnWindow(*dir))
+	}
+
 	// A second start only brings the running one to the front.
+	desktop.AllowForeground()
 	if running, runningVersion := desktop.Running(*dir); running {
 		if runningVersion != "" && runningVersion != version {
 			desktop.Alert(title, "Version "+runningVersion+" of "+title+" is still running, and this is version "+version+".\n\n"+
@@ -57,7 +63,7 @@ func main() {
 	open := func(url string) {
 		if err := desktop.OpenWindow(url, *dir); err != nil {
 			desktop.Alert(title, title+" is running, but its window could not be opened.\n\n"+err.Error()+
-				"\n\nIt needs a web browser on this PC, for example Microsoft Edge or Google Chrome.")
+				"\n\nIt needs Microsoft Edge WebView2, which Windows 11 has, or a web browser such as Microsoft Edge or Google Chrome.")
 		}
 	}
 	app.OnShow = open
@@ -67,6 +73,7 @@ func main() {
 		fatal(*dir, err)
 	}
 	defer app.Stop()
+	defer desktop.CloseOwnWindow(*dir)
 	// Keep "start with Windows" pointing at this program if it was moved or renamed.
 	desktop.RefreshAutostart(*dir)
 	desktop.RegisterApp(*dir, *dir == agent.DefaultDir())
@@ -81,7 +88,7 @@ func main() {
 	if !*background {
 		open(url)
 	}
-	if err := desktop.RunTray(title, desktop.Icon, func() { open(app.WindowURL()) }, stop, quit); err != nil {
+	if err := desktop.RunTray(title, desktop.Icon, func() { desktop.AllowForeground(); open(app.WindowURL()) }, stop, quit); err != nil {
 		desktop.Alert(title, "The icon next to the clock could not be shown: "+err.Error()+
 			"\n\n"+title+" keeps running. To open its window, start the program again. To stop it, use Quit in that window.")
 		<-quit
