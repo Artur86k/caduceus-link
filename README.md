@@ -12,7 +12,7 @@ Caduceus Link is a private link between an Android phone and [Hermes Agent](http
 
 There are no accounts, no passwords and no service of ours in between. The only server is your own.
 
-> **State.** This is version 0.1.5, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
+> **State.** This is version 0.1.6, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
 
 ---
 

@@ -262,8 +262,11 @@ object Link {
 
     fun rawStop(session: String) = lane(JSONObject().put("op", "raw_stop").put("session_id", session))
 
-    /** Asks the PC to load the language model now. The answer comes as "wake" events. */
-    fun wake() = lane(JSONObject().put("op", "wake"))
+    /**
+     * Asks the PC to load the language model now. The answer comes as "wake" events.
+     * [model] is the model picked for the chat on screen, [direct] says that the chat goes to the model alone.
+     */
+    fun wake(model: String, direct: Boolean) = lane(JSONObject().put("op", "wake").put("model", model).put("direct", direct))
 
     fun speakStart() = lane(JSONObject().put("op", "speak_start"))
 

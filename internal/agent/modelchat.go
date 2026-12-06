@@ -19,31 +19,74 @@ import (
 // passes the conversation to it and streams the answer back. Hermes never sees the chat and
 // nothing about it is stored on the PC.
 //
+// When the model Hermes uses by default is one in the cloud, the chat still never goes there:
+// the agent then takes a model server on this PC that Hermes has in its settings, the first one
+// that answers. Only when there is none is the chat refused.
+//
 // The phone can reach this one request of that one server, and nothing else on the PC.
 
 // ModelChatPath is the request the phone sends. It never reaches Hermes.
 const ModelChatPath = "/caduceus/model/chat"
 
-// errNoLocalModel is returned when Hermes uses a model that does not run on this PC.
-var errNoLocalModel = errors.New("the model Hermes uses does not run on this PC, so it cannot be talked to directly")
+// errNoLocalModel is returned when Hermes knows no model that runs on this PC.
+var errNoLocalModel = errors.New("Hermes has no model in its settings that runs on this PC, so there is no model to talk to directly")
 
-// modelServer finds out from the settings of Hermes where its model is served.
-func (p *hermesProxy) modelServer(ctx context.Context) (base, model string, local bool, err error) {
+// errNoLocalAnswer is returned when Hermes knows model servers on this PC, but none of them is running.
+var errNoLocalAnswer = errors.New("no model server on this PC answers, so there is no model to talk to directly. Start the model server on the PC")
+
+// hermesConfig fetches the settings of Hermes.
+func (p *hermesProxy) hermesConfig(ctx context.Context) ([]byte, error) {
 	ticket, origin, err := p.t.ticket("native-http")
 	if err != nil {
-		return "", "", false, errors.New("Hermes is not reachable on the PC")
+		return nil, errors.New("Hermes is not reachable on the PC")
 	}
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, origin.String()+"/api/config", nil)
 	req.Header.Set(ticketHeader, ticket)
 	resp, err := p.client.RoundTrip(req)
 	if err != nil {
 		p.t.reset()
-		return "", "", false, errors.New("Hermes did not answer on the PC")
+		return nil, errors.New("Hermes did not answer on the PC")
 	}
 	config, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	resp.Body.Close()
-	base, model, local = modelEndpoint(config)
-	return base, model, local, nil
+	return config, nil
+}
+
+// serverAnswers reports whether a model server is running: it is asked for its list of models.
+func serverAnswers(ctx context.Context, rt http.RoundTripper, base string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/models", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := rt.RoundTrip(req)
+	if err != nil {
+		return false
+	}
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	return resp.StatusCode/100 == 2
+}
+
+// directModel picks the model for a chat with the model alone. It is the model Hermes uses when
+// that one runs on this PC. Otherwise it is the first model server on this PC in the settings of
+// Hermes that answers. fallback is true in that second case. A model in the cloud is never picked.
+func directModel(ctx context.Context, rt http.RoundTripper, config []byte) (base, model string, fallback bool, err error) {
+	base, model, local := modelEndpoint(config)
+	if local {
+		return base, model, false, nil
+	}
+	servers := localServers(config)
+	if len(servers) == 0 {
+		return "", "", false, errNoLocalModel
+	}
+	for _, s := range servers {
+		if serverAnswers(ctx, rt, s.base) {
+			return s.base, s.model, true, nil
+		}
+	}
+	return "", "", false, errNoLocalAnswer
 }
 
 // thinkingLevels are the ways the phone may ask the model to think. Anything else is left out.
@@ -89,15 +132,20 @@ func (p *hermesProxy) handleModelChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	look, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	base, model, local, err := p.modelServer(look)
-	cancel()
+	config, err := p.hermesConfig(look)
 	if err != nil {
+		cancel()
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	if !local {
-		http.Error(w, errNoLocalModel.Error(), http.StatusConflict)
+	base, model, fallback, err := directModel(look, p.client, config)
+	cancel()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
 		return
+	}
+	if fallback {
+		p.t.log.Info("chat with the model alone: the model of Hermes is not on this PC, a local one is used", "model", model)
 	}
 	body, err := modelChatBody(fromPhone, model)
 	if err != nil {

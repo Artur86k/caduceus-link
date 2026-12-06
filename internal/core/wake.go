@@ -13,7 +13,10 @@ import (
 //
 // A long "ms" means the model had to be loaded. A PC agent that does not know the request yet
 // answers with an error, which is reported as not ready and changes nothing.
-func (c *Core) Wake() {
+//
+// model is the model picked in the app for the chat on screen, direct says that the chat goes to
+// the model alone. With neither, the PC wakes the model Hermes uses by default.
+func (c *Core) Wake(model string, direct bool) {
 	c.mu.Lock()
 	if c.waking {
 		c.mu.Unlock()
@@ -30,7 +33,15 @@ func (c *Core) Wake() {
 			Local bool   `json:"local"`
 			Error string `json:"error"`
 		}
-		b, err := c.PostJSON("/caduceus/wake", []byte("{}"))
+		ask := map[string]any{}
+		if model != "" {
+			ask["model"] = model
+		}
+		if direct {
+			ask["direct"] = true
+		}
+		body, _ := json.Marshal(ask)
+		b, err := c.PostJSON("/caduceus/wake", body)
 		if err != nil {
 			a.Error = err.Error()
 		} else if json.Unmarshal(b, &a) != nil {

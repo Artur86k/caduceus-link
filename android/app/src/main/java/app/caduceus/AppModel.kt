@@ -437,15 +437,24 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var wakeStartedAt by mutableStateOf(0L)
         private set
     private var wakeAsked = 0L
+    private var wakeFor = ""
     private var wakeTold = false
 
-    /** Asks the PC to load the model, unless it was asked a moment ago. */
+    /** Asks the PC to load the model the chat on screen needs, unless it was asked for that one a moment ago. */
     fun wakeModel() {
         val now = SystemClock.elapsedRealtime()
-        if (!pairing.paired || !Link.state.value.online || modelWaking || (wakeAsked != 0L && now - wakeAsked < 45_000)) return
-        if (shownModel?.local == false) return // the chat on screen runs elsewhere: the model on the PC is not needed
+        if (!pairing.paired || !Link.state.value.online || modelWaking) return
+        val shown = shownModel
+        if (shown?.local == false) return // the chat on screen runs elsewhere: the model on the PC is not needed
+        // The PC is told which model that is. Otherwise it wakes the one Hermes uses by default,
+        // and a cloud one needs no waking.
+        val direct = chatKind == ChatKind.Raw
+        val name = if (shown?.local == true) shown.model else ""
+        val target = if (direct) "\u0000direct" else name
+        if (wakeAsked != 0L && now - wakeAsked < 45_000 && target == wakeFor) return
         wakeAsked = now
-        Link.wake()
+        wakeFor = target
+        Link.wake(name, direct)
     }
 
     private fun onWake(e: JSONObject) {
@@ -1133,6 +1142,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         pickedModel = rememberedPick(cleanChat)
         modelWaking = false
         wakeAsked = 0L
+        wakeFor = ""
         pcVoice = null
     }
 
@@ -1273,6 +1283,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         dropPendingFiles()
         eraseTempChats()
         loadModels()
+        wakeModel() // the new chat may need another model than the one before it
     }
 
     // ---- temporary chats ----

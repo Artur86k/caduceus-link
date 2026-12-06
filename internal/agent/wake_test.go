@@ -67,3 +67,100 @@ func TestWakeModelReportsARefusal(t *testing.T) {
 		t.Fatal("a refusal must be an error")
 	}
 }
+
+func TestLocalServers(t *testing.T) {
+	config := `{"model":"cloud-big","custom_providers":[
+		{"base_url":"http://127.0.0.1:11434/v1/","model":"small"},
+		{"base_url":"https://api.example.com/v1","model":"far"},
+		{"base_url":"http://127.0.0.1:47831/v1","model":""},
+		{"base_url":"http://localhost:8080/v1","model":"q4"}]}`
+	got := localServers([]byte(config))
+	if len(got) != 2 || got[0] != (modelAt{"http://127.0.0.1:11434/v1", "small"}) || got[1] != (modelAt{"http://localhost:8080/v1", "q4"}) {
+		t.Fatalf("got %v", got)
+	}
+	if localServers([]byte("not json")) != nil {
+		t.Fatal("bad settings must give no servers")
+	}
+}
+
+func TestDirectModel(t *testing.T) {
+	asked := 0
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		if r.URL.Path != "/v1/models" {
+			t.Errorf("asked for %s", r.URL.Path)
+		}
+		w.Write([]byte(`{"data":[]}`))
+	}))
+	defer up.Close()
+	down := httptest.NewServer(http.NotFoundHandler())
+	downURL := down.URL
+	down.Close() // nothing listens there any more
+	rt := http.DefaultTransport
+	ctx := context.Background()
+
+	// The model of Hermes is on this PC: it is taken as it is, and nobody is asked.
+	base, model, fallback, err := directModel(ctx, rt, []byte(`{"model":{"base_url":"`+up.URL+`/v1","default":"mine"}}`))
+	if err != nil || base != up.URL+"/v1" || model != "mine" || fallback || asked != 0 {
+		t.Fatalf("local default: %q %q %v %v, asked %d", base, model, fallback, err, asked)
+	}
+
+	// The model of Hermes is in the cloud: the first local server that answers is taken.
+	config := `{"model":{"base_url":"https://api.example.com/v1","default":"cloud-big"},"custom_providers":[
+		{"base_url":"` + downURL + `/v1","model":"asleep"},
+		{"base_url":"` + up.URL + `/v1","model":"q4"}]}`
+	base, model, fallback, err = directModel(ctx, rt, []byte(config))
+	if err != nil || base != up.URL+"/v1" || model != "q4" || !fallback {
+		t.Fatalf("fallback: %q %q %v %v", base, model, fallback, err)
+	}
+
+	// Local servers are known, but none runs.
+	config = `{"model":"cloud-big","custom_providers":[{"base_url":"` + downURL + `/v1","model":"asleep"}]}`
+	if _, _, _, err = directModel(ctx, rt, []byte(config)); err != errNoLocalAnswer {
+		t.Fatalf("no server runs: %v", err)
+	}
+
+	// Hermes knows nothing on this PC: the chat is refused, and the cloud is never picked.
+	config = `{"model":{"base_url":"https://api.example.com/v1","default":"cloud-big"},"custom_providers":[{"base_url":"https://other.example.com/v1","model":"far"}]}`
+	if _, _, _, err = directModel(ctx, rt, []byte(config)); err != errNoLocalModel {
+		t.Fatalf("nothing local: %v", err)
+	}
+}
+
+func TestWakeTarget(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"data":[]}`)) }))
+	defer up.Close()
+	rt := http.DefaultTransport
+	ctx := context.Background()
+	cloud := `{"model":{"base_url":"https://api.example.com/v1","default":"cloud-big"},"custom_providers":[
+		{"base_url":"http://127.0.0.1:1/v1","model":"asleep"},
+		{"base_url":"` + up.URL + `/v1","model":"q4"}]}`
+
+	// A phone that says nothing, and a cloud model in Hermes: nothing is woken.
+	if _, _, ok := wakeTarget(ctx, rt, []byte(cloud), wakeWant{}); ok {
+		t.Fatal("a cloud default must wake nothing")
+	}
+	// The phone names the model of its chat: that one is woken, wherever it stands in the settings.
+	if base, model, ok := wakeTarget(ctx, rt, []byte(cloud), wakeWant{Model: "q4"}); !ok || base != up.URL+"/v1" || model != "q4" {
+		t.Fatalf("named model: %q %q %v", base, model, ok)
+	}
+	// A model that is not on this PC is not woken.
+	if _, _, ok := wakeTarget(ctx, rt, []byte(cloud), wakeWant{Model: "cloud-big"}); ok {
+		t.Fatal("a cloud model must not be woken")
+	}
+	// A chat with the model alone: the server such a chat would use.
+	if base, model, ok := wakeTarget(ctx, rt, []byte(cloud), wakeWant{Direct: true}); !ok || base != up.URL+"/v1" || model != "q4" {
+		t.Fatalf("model alone: %q %q %v", base, model, ok)
+	}
+	// The model of Hermes is on this PC: it is woken as before, whatever the phone says.
+	local := `{"model":{"base_url":"http://127.0.0.1:47831/v1","default":"mine"},"custom_providers":[{"base_url":"` + up.URL + `/v1","model":"q4"}]}`
+	for _, want := range []wakeWant{{}, {Model: "mine"}, {Model: "unknown"}, {Direct: true}} {
+		if base, model, ok := wakeTarget(ctx, rt, []byte(local), want); !ok || base != "http://127.0.0.1:47831/v1" || model != "mine" {
+			t.Fatalf("local default with %+v: %q %q %v", want, base, model, ok)
+		}
+	}
+	// Unless the phone picked another model on this PC.
+	if base, model, ok := wakeTarget(ctx, rt, []byte(local), wakeWant{Model: "q4"}); !ok || base != up.URL+"/v1" || model != "q4" {
+		t.Fatalf("another local model: %q %q %v", base, model, ok)
+	}
+}

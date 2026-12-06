@@ -23,6 +23,10 @@ import (
 // Hermes which model server Hermes uses and, if that server is on this PC, asks it for a single
 // word. That is enough to make it load the model. No chat is created in Hermes for it.
 //
+// The phone may say which model the chat on its screen needs: the one picked in the app, or the
+// model alone. Then that model is woken when it is on this PC, also when the model Hermes uses by
+// default is a cloud one.
+//
 // A model in the cloud needs no waking, and nothing is sent anywhere for it.
 
 // WakePath is the request the phone sends. It never reaches Hermes.
@@ -36,11 +40,41 @@ type wakeAnswer struct {
 	Error string `json:"error,omitempty"` // why it could not be woken
 }
 
+// wakeWant is what the phone says about the chat on its screen. A phone that says nothing gets
+// the model Hermes uses by default.
+type wakeWant struct {
+	Model  string `json:"model"`  // the model picked in the app for that chat
+	Direct bool   `json:"direct"` // the chat goes to the model alone, past Hermes
+}
+
 type waker struct {
-	mu      sync.Mutex
-	running chan struct{} // closed when the wake in flight has ended
-	last    wakeAnswer
-	lastAt  time.Time
+	mu         sync.Mutex
+	running    chan struct{} // closed when the wake in flight has ended
+	runningFor wakeWant
+	last       wakeAnswer
+	lastFor    wakeWant
+	lastAt     time.Time
+}
+
+// wakeTarget picks the model server to wake. ok is false when nothing on this PC is to be woken.
+func wakeTarget(ctx context.Context, rt http.RoundTripper, config []byte, want wakeWant) (base, model string, ok bool) {
+	base, model, local := modelEndpoint(config)
+	if want.Model != "" && !(local && want.Model == model) {
+		for _, s := range localServers(config) {
+			if s.model == want.Model {
+				return s.base, s.model, true
+			}
+		}
+	}
+	if local {
+		return base, model, true
+	}
+	if want.Direct {
+		if b, m, _, err := directModel(ctx, rt, config); err == nil {
+			return b, m, true
+		}
+	}
+	return "", "", false
 }
 
 // modelEndpoint reads from the settings of Hermes where its model is served and what it is called.
@@ -78,15 +112,46 @@ func modelEndpoint(config []byte) (base, model string, local bool) {
 		}
 	}
 	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	return base, model, onThisPC(base)
+}
+
+// onThisPC reports whether the address of a model server points at this very PC.
+func onThisPC(base string) bool {
 	u, err := url.Parse(base)
 	if err != nil || base == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return base, model, false
+		return false
 	}
 	host := u.Hostname()
 	if ip := net.ParseIP(host); ip != nil {
-		return base, model, ip.IsLoopback()
+		return ip.IsLoopback()
 	}
-	return base, model, strings.EqualFold(host, "localhost")
+	return strings.EqualFold(host, "localhost")
+}
+
+// modelAt is a model and the server it is asked at.
+type modelAt struct{ base, model string }
+
+// localServers lists the model servers on this PC that Hermes has in its settings, in the order
+// of the settings. A server without a model named for it is left out.
+func localServers(config []byte) []modelAt {
+	var cfg struct {
+		Custom []struct {
+			BaseURL string `json:"base_url"`
+			Model   string `json:"model"`
+		} `json:"custom_providers"`
+	}
+	if json.Unmarshal(config, &cfg) != nil {
+		return nil
+	}
+	var out []modelAt
+	for _, c := range cfg.Custom {
+		base := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
+		model := strings.TrimSpace(c.Model)
+		if model != "" && onThisPC(base) {
+			out = append(out, modelAt{base, model})
+		}
+	}
+	return out
 }
 
 // wakeModel asks an OpenAI-style model server for one word and reports how long the answer took.
@@ -116,45 +181,51 @@ func wakeModel(ctx context.Context, client *http.Client, base, model string) (ti
 }
 
 // wake makes sure the model is loaded, once for everybody who asks at the same time.
-func (p *hermesProxy) wake(ctx context.Context) wakeAnswer {
+func (p *hermesProxy) wake(ctx context.Context, want wakeWant) wakeAnswer {
 	w := &p.waker
-	w.mu.Lock()
-	if w.running == nil && w.last.Ready && time.Since(w.lastAt) < 30*time.Second {
-		a := w.last // it answered a moment ago: still loaded
-		a.Ms = 0
-		w.mu.Unlock()
-		return a
-	}
-	if w.running == nil {
-		done := make(chan struct{})
-		w.running = done
-		go func() {
-			a := p.wakeOnce()
-			w.mu.Lock()
-			w.last, w.lastAt, w.running = a, time.Now(), nil
-			w.mu.Unlock()
-			close(done)
-		}()
-	}
-	done := w.running
-	w.mu.Unlock()
-	select {
-	case <-done:
+	for {
 		w.mu.Lock()
-		defer w.mu.Unlock()
-		return w.last
-	case <-ctx.Done():
-		return wakeAnswer{Error: "gave up waiting"}
+		if w.running == nil && w.lastFor == want && w.last.Ready && time.Since(w.lastAt) < 30*time.Second {
+			a := w.last // it answered a moment ago: still loaded
+			a.Ms = 0
+			w.mu.Unlock()
+			return a
+		}
+		if w.running == nil {
+			done := make(chan struct{})
+			w.running, w.runningFor = done, want
+			go func() {
+				a := p.wakeOnce(want)
+				w.mu.Lock()
+				w.last, w.lastFor, w.lastAt, w.running = a, want, time.Now(), nil
+				w.mu.Unlock()
+				close(done)
+			}()
+		}
+		done, mine := w.running, w.runningFor == want
+		w.mu.Unlock()
+		select {
+		case <-done:
+			if mine {
+				w.mu.Lock()
+				defer w.mu.Unlock()
+				return w.last
+			}
+			// A wake for another chat was in flight. It has ended: now this one is asked for.
+		case <-ctx.Done():
+			return wakeAnswer{Error: "gave up waiting"}
+		}
 	}
 }
 
-func (p *hermesProxy) wakeOnce() wakeAnswer {
+func (p *hermesProxy) wakeOnce(want wakeWant) wakeAnswer {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	base, model, local, err := p.modelServer(ctx)
+	config, err := p.hermesConfig(ctx)
 	if err != nil {
 		return wakeAnswer{Error: err.Error()}
 	}
+	base, model, local := wakeTarget(ctx, p.client, config, want)
 	if !local {
 		return wakeAnswer{Ready: true, Local: false} // nothing on this PC to wake
 	}
@@ -162,7 +233,7 @@ func (p *hermesProxy) wakeOnce() wakeAnswer {
 	if err != nil {
 		return wakeAnswer{Local: true, Error: err.Error()}
 	}
-	p.t.log.Info("model server answered the wake-up", "ms", took.Milliseconds())
+	p.t.log.Info("model server answered the wake-up", "model", model, "ms", took.Milliseconds())
 	return wakeAnswer{Ready: true, Local: true, Ms: took.Milliseconds()}
 }
 
@@ -171,6 +242,11 @@ func (p *hermesProxy) handleWake(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "use POST", http.StatusMethodNotAllowed)
 		return
 	}
+	var want wakeWant
+	if b, err := io.ReadAll(io.LimitReader(r.Body, 4096)); err == nil {
+		json.Unmarshal(b, &want) // a phone that says nothing sends {}
+	}
+	want.Model = strings.TrimSpace(want.Model)
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(p.wake(r.Context()))
+	json.NewEncoder(w).Encode(p.wake(r.Context(), want))
 }

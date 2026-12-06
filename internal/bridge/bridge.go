@@ -22,7 +22,7 @@ import (
 )
 
 // Version of the link code inside the app.
-const Version = "0.1.5"
+const Version = "0.1.6"
 
 // maxQueued bounds the events waiting for the app. If the app stops reading, the oldest are dropped.
 const maxQueued = 50000
@@ -150,6 +150,8 @@ type request struct {
 	Capture   string          `json:"capture_dir"`
 	PhraseGap int             `json:"phrase_gap_ms"`
 	TurnGap   int             `json:"turn_gap_ms"`
+	Model     string          `json:"model"`
+	Direct    bool            `json:"direct"`
 }
 
 type answer struct {
@@ -321,7 +323,7 @@ func (b *Bridge) Handle(req []byte) []byte {
 		c.RawStop(r.SessionID)
 		return ok(map[string]bool{"stopped": true})
 	case "wake":
-		c.Wake()
+		c.Wake(r.Model, r.Direct)
 		return ok(map[string]bool{"asked": true})
 	case "speak_mode":
 		c.SetSpeakOnPhone(r.On)
