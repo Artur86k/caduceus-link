@@ -73,10 +73,22 @@ if [ "$1" != "--no-app" ]; then
   bash android/build-native.sh arm64-v8a
   # A package updated in place keeps the room of the files it replaced: start from nothing.
   rm -rf android/app/build/outputs/apk/slim android/app/build/intermediates/apk/slim android/app/build/intermediates/incremental/packageSlim
+  rm -rf android/app/build/outputs/apk/release android/app/build/intermediates/apk/release android/app/build/intermediates/incremental/packageRelease
   GW=./gradlew; case "$(uname -s)" in MINGW*|MSYS*) GW=./gradlew.bat ;; esac
   # GRADLE_FLAGS=--offline builds from the local Gradle cache alone.
-  ( cd android && $GW $GRADLE_FLAGS -q :app:assembleSlim -Pslim=arm64-v8a )
-  cp android/app/build/outputs/apk/slim/app-slim.apk "$OUT/caduceus-link-$V-android-arm64.apk"
+  # The app to hand out is signed with the release key that android/local.properties names
+  # (see README, "Build"). Without a key the small build with the debug key is made instead,
+  # which is fine for your own phones and wrong for a release.
+  if grep -q '^signing.properties=' android/local.properties 2>/dev/null; then
+    ( cd android && $GW $GRADLE_FLAGS -q :app:assembleRelease -Pslim=arm64-v8a )
+    [ -f android/app/build/outputs/apk/release/app-release.apk ] || { echo "the release build of the app is not signed: check the file that signing.properties names"; exit 1; }
+    cp android/app/build/outputs/apk/release/app-release.apk "$OUT/caduceus-link-$V-android-arm64.apk"
+    echo "the app is signed with the release key"
+  else
+    ( cd android && $GW $GRADLE_FLAGS -q :app:assembleSlim -Pslim=arm64-v8a )
+    cp android/app/build/outputs/apk/slim/app-slim.apk "$OUT/caduceus-link-$V-android-arm64.apk"
+    echo "NOTE: no release key is set, so the app is signed with the debug key"
+  fi
 fi
 
 rm -rf "$OUT/desktop"

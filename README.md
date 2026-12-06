@@ -12,7 +12,7 @@ Caduceus Link is a private link between an Android phone and [Hermes Agent](http
 
 There are no accounts, no passwords and no service of ours in between. The only server is your own.
 
-> **State.** This is version 0.1.6, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
+> **State.** This is version 0.1.7, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
 
 ---
 
@@ -263,7 +263,9 @@ Then start **Caduceus Link Desktop** from the menu of your desktop. Without the 
 
 **On the phone**
 
-Open the `.apk` file on the phone and allow the installation when Android asks. In this version the app is signed with a development key, so Play Protect may ask once more.
+Open the `.apk` file on the phone and allow the installation when Android asks. Play Protect may ask once more, because the app does not come from the Play Store.
+
+From version 0.1.7 the app is signed with the author's own key. The versions up to 0.1.6 were signed with a development key, and Android does not install one over the other: on a phone that holds 0.1.6 or older, remove the app first, install the new one and pair the phone again. The chats with Hermes stay on the PC. The "model only" chats, which are kept on the phone alone, go with the old app.
 
 ---
 
@@ -480,7 +482,7 @@ flowchart TB
 
 - An early version. Run on a few Android phones, Android 8 to 17, with one PC and one relay.
 - On Linux it has been tried on one system only: Ubuntu 24.04 with an X11 session. A Wayland session and other desktops are untried.
-- The programs are not code-signed, and there is no installer. The app is signed with a development key in this version; a later one signed with another key cannot be installed over it.
+- The programs for the PC are not code-signed, and there is no installer. The app is signed with the author's key from 0.1.7 on; it cannot be installed over 0.1.6 or older, which were signed with a development key.
 - Voice interruption needs a phone that removes its own echo. Others fall back to tapping.
 - Words spoken over Hermes's voice are often misheard. An interruption stops Hermes reliably; a whole sentence spoken over it may not be understood.
 - Recognition quality depends on the Whisper model chosen in Hermes.
