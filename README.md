@@ -26,13 +26,14 @@ There are no accounts, no passwords and no service of ours in between. The only 
 - [What you need](#what-you-need)
 - [Install from a release](#install-from-a-release)
 - [Set up](#set-up)
+- [The whole set, from the model to the phone](docs/SETUP.md)
 - [Update and remove](#update-and-remove)
 - [Build](#build)
 - [What is in this repository](#what-is-in-this-repository)
 - [Known limits](#known-limits)
 - [Licence](#licence)
 
-A deeper description of every layer is in [ARCHITECTURE.md](ARCHITECTURE.md). A clickable map of every interface is in [docs/connection-map.html](docs/connection-map.html).
+Setting up everything from nothing, the language model and Hermes included, is in [docs/SETUP.md](docs/SETUP.md). A deeper description of every layer is in [ARCHITECTURE.md](ARCHITECTURE.md). A clickable map of every interface is in [docs/connection-map.html](docs/connection-map.html).
 
 ---
 
@@ -312,6 +313,8 @@ It is signed when `android/local.properties` has a line `signing.properties=/pat
 ---
 
 ## Set up
+
+This section sets up the three parts of Caduceus Link on a PC where Hermes already works. For the whole chain, with the language model, Hermes and a check after every step, follow [docs/SETUP.md](docs/SETUP.md).
 
 ```mermaid
 sequenceDiagram
