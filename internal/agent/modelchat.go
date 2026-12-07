@@ -94,7 +94,10 @@ var thinkingLevels = map[string]bool{"none": true, "minimal": true, "low": true,
 
 // modelChatBody turns what the phone sent into the request for the model server. Only the
 // conversation and a few harmless settings are taken over; the model is always the one Hermes uses.
-func modelChatBody(fromPhone []byte, model string) ([]byte, error) {
+//
+// With usage the model server is asked to end its answer with the number of tokens it wrote,
+// which the app turns into a speed.
+func modelChatBody(fromPhone []byte, model string, usage bool) ([]byte, error) {
 	var in struct {
 		Messages    json.RawMessage `json:"messages"`
 		MaxTokens   *int            `json:"max_tokens"`
@@ -109,6 +112,9 @@ func modelChatBody(fromPhone []byte, model string) ([]byte, error) {
 		return nil, errors.New("the request has no messages")
 	}
 	out := map[string]any{"model": model, "messages": in.Messages, "stream": true}
+	if usage {
+		out["stream_options"] = map[string]any{"include_usage": true}
+	}
 	if in.MaxTokens != nil && *in.MaxTokens > 0 {
 		out["max_tokens"] = *in.MaxTokens
 	}
@@ -147,17 +153,28 @@ func (p *hermesProxy) handleModelChat(w http.ResponseWriter, r *http.Request) {
 	if fallback {
 		p.t.log.Info("chat with the model alone: the model of Hermes is not on this PC, a local one is used", "model", model)
 	}
-	body, err := modelChatBody(fromPhone, model)
+	body, err := modelChatBody(fromPhone, model, true)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	// The request lives as long as the phone listens: when the user stops the answer, the phone
 	// hangs up, and the model server stops writing.
-	req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, base+"/chat/completions", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "text/event-stream")
-	resp, err := p.client.RoundTrip(req)
+	ask := func(body []byte) (*http.Response, error) {
+		req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, base+"/chat/completions", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "text/event-stream")
+		return p.client.RoundTrip(req)
+	}
+	resp, err := ask(body)
+	if err == nil && resp.StatusCode == http.StatusBadRequest {
+		// A server that does not know the request for the token count may refuse the whole
+		// question over it. Asked once more without, it answers; the app then shows no speed.
+		if plain, perr := modelChatBody(fromPhone, model, false); perr == nil {
+			resp.Body.Close()
+			resp, err = ask(plain)
+		}
+	}
 	if err != nil {
 		http.Error(w, "the model server did not answer", http.StatusBadGateway)
 		return

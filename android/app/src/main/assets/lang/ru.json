@@ -156,7 +156,7 @@
   "Allow long tasks while the phone sleeps": "Не ограничивать в фоне",
   "Android pauses the network of sleeping apps after a while. For tasks that run longer than about half an hour, allow Caduceus Link to run without battery restrictions. Without it you are told as soon as the phone wakes.": "Android со временем приостанавливает сеть спящих приложений. Для задач дольше примерно получаса разрешите Caduceus Link работать без ограничений батареи. Без этого вы узнаете о результате, как только телефон проснётся.",
   "Show times": "Показывать время",
-  "Shows when each message was sent, how long each step ran, and how long Hermes took to answer.": "Показывает, когда отправлено каждое сообщение, сколько длился каждый шаг и сколько Hermes потратил на ответ.",
+  "Shows when each message was sent, how long each step ran, how long the answer took and how fast the model wrote it.": "Показывает, когда отправлено каждое сообщение, сколько длился каждый шаг, сколько занял ответ и с какой скоростью модель его писала.",
   "Let Hermes act without asking": "Разрешить Hermes действовать без запроса",
   "Applies to new chats. When off, Hermes asks here before it runs commands that need approval.": "Действует для новых чатов. Если выключено, Hermes спрашивает здесь, прежде чем выполнять команды, требующие разрешения.",
   "Privacy": "Конфиденциальность",
@@ -299,5 +299,7 @@
   "The app uses one PC at a time. Each PC has its own chats and its own models.": "Приложение работает с одним ПК одновременно. У каждого ПК свои чаты и свои модели.",
   "Unpair from %s": "Отвязать от %s",
   "The other PCs stay paired.": "Остальные ПК остаются связанными.",
-  "That chat is on a PC this phone is no longer paired with.": "Этот чат находится на ПК, с которым телефон больше не связан."
+  "That chat is on a PC this phone is no longer paired with.": "Этот чат находится на ПК, с которым телефон больше не связан.",
+  "%s tok/s": "%s ток/с",
+  "Go to the newest message": "К последнему сообщению"
 }

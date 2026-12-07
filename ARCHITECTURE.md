@@ -4,7 +4,7 @@ Caduceus Link lets you talk to an AI agent that runs on your own computer from y
 
 This document describes every layer, from the language model on the PC to the app on the phone, and how they fit together. It is written for people who want to run, review or change the software.
 
-Version described: 0.1.7.
+Version described: 0.1.8.
 
 ---
 
@@ -279,7 +279,8 @@ The native boundary is five functions that carry bytes: `call`, `nextEvent`, `ne
 | `PairScreen.kt`, `Scanner.kt` | Pairing by QR code (Camera2 and ZXing) or by pasted code |
 | `Voice.kt` | Microphone, player, MP3 decoding, the phone's built-in voice, the filter that removes markup from spoken text |
 | `Background.kt` | Notifications while Hermes works on something |
-| `RichText.kt` | Renders answers: headings, bold, code, tables |
+| `RichText.kt` | Renders answers: headings, bold, code, tables, formulas |
+| `Math.kt` | Reads formulas in the notation of TeX and draws them with the phone's own fonts |
 | `Theme.kt`, `Lang.kt` | Colours, and the language of the app's own words |
 | `Save.kt` | Saves a picture or a file from a chat to the phone's storage |
 | `Diag.kt` | An optional recording of a voice conversation, for finding faults. Off unless the user starts it |

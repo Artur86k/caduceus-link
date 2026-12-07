@@ -48,9 +48,12 @@ func (c *Core) RawChat(session, run, effort string, messages json.RawMessage) {
 	go func() {
 		defer cancel()
 		event("message.start", map[string]any{})
-		text, err := c.rawStream(ctx, effort, messages, func(kind, piece string) { event(kind, map[string]any{"text": piece}) })
+		text, tokens, err := c.rawStream(ctx, effort, messages, func(kind, piece string) { event(kind, map[string]any{"text": piece}) })
 		stopped := ctx.Err() != nil
 		payload := map[string]any{"text": text, "interrupted": stopped}
+		if tokens > 0 {
+			payload["turn_tokens"] = tokens // what the model server counted for this answer
+		}
 		if err != nil && !stopped {
 			payload["error"] = err.Error()
 		}
@@ -71,7 +74,8 @@ func (c *Core) RawStop(session string) {
 
 // rawStream does one request and calls piece for every bit of the answer as it arrives:
 // "message.delta" for the answer itself, "reasoning.delta" for the model's thinking.
-func (c *Core) rawStream(ctx context.Context, effort string, messages json.RawMessage, piece func(kind, text string)) (string, error) {
+// It returns the answer and the number of tokens the model server says it wrote, 0 when it does not say.
+func (c *Core) rawStream(ctx context.Context, effort string, messages json.RawMessage, piece func(kind, text string)) (string, int, error) {
 	ask := map[string]any{"messages": messages}
 	if effort != "" {
 		ask["reasoning_effort"] = effort
@@ -79,12 +83,12 @@ func (c *Core) rawStream(ctx context.Context, effort string, messages json.RawMe
 	body, _ := json.Marshal(ask)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+Service+rawChatPath, bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.httpc.Do(req)
 	if err != nil {
-		return "", errors.New("the PC did not answer: " + plainHTTP(err))
+		return "", 0, errors.New("the PC did not answer: " + plainHTTP(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
@@ -96,16 +100,18 @@ func (c *Core) rawStream(ctx context.Context, effort string, messages json.RawMe
 		if why == "" {
 			why = resp.Status
 		}
-		return "", errors.New(why)
+		return "", 0, errors.New(why)
 	}
 	var full strings.Builder
+	tokens := 0
+	thought := false // the model's thinking came along in the stream
 	rd := bufio.NewReaderSize(resp.Body, 1<<16)
 	for {
 		line, err := rd.ReadString('\n')
 		if data, ok := strings.CutPrefix(strings.TrimSpace(line), "data:"); ok {
 			data = strings.TrimSpace(data)
 			if data == "[DONE]" {
-				return full.String(), nil
+				return full.String(), tokens, nil
 			}
 			var chunk struct {
 				Choices []struct {
@@ -118,13 +124,28 @@ func (c *Core) rawStream(ctx context.Context, effort string, messages json.RawMe
 				Error *struct {
 					Message string `json:"message"`
 				} `json:"error"`
+				Usage *struct {
+					Written int `json:"completion_tokens"`
+					Details struct {
+						Thinking int `json:"reasoning_tokens"`
+					} `json:"completion_tokens_details"`
+				} `json:"usage"`
 			}
 			if json.Unmarshal([]byte(data), &chunk) == nil {
 				if chunk.Error != nil && chunk.Error.Message != "" {
-					return full.String(), errors.New(chunk.Error.Message)
+					return full.String(), tokens, errors.New(chunk.Error.Message)
+				}
+				if chunk.Usage != nil && chunk.Usage.Written > 0 {
+					tokens = chunk.Usage.Written
+					// Thinking the server kept to itself was written before the first piece came:
+					// it is not part of what the app saw being written.
+					if !thought && chunk.Usage.Details.Thinking > 0 && chunk.Usage.Details.Thinking < tokens {
+						tokens -= chunk.Usage.Details.Thinking
+					}
 				}
 				for _, ch := range chunk.Choices {
 					if t := ch.Delta.Reasoning + ch.Delta.Thinking; t != "" {
+						thought = true
 						piece("reasoning.delta", t)
 					}
 					if ch.Delta.Content != "" {
@@ -136,9 +157,9 @@ func (c *Core) rawStream(ctx context.Context, effort string, messages json.RawMe
 		}
 		if err != nil {
 			if err == io.EOF {
-				return full.String(), nil
+				return full.String(), tokens, nil
 			}
-			return full.String(), errors.New("the answer broke off")
+			return full.String(), tokens, errors.New("the answer broke off")
 		}
 	}
 }

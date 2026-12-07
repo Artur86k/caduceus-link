@@ -156,7 +156,7 @@
   "Allow long tasks while the phone sleeps": "No restringir en segundo plano",
   "Android pauses the network of sleeping apps after a while. For tasks that run longer than about half an hour, allow Caduceus Link to run without battery restrictions. Without it you are told as soon as the phone wakes.": "Android pausa al cabo de un rato la red de las aplicaciones en reposo. Para tareas de más de media hora aproximadamente, permita que Caduceus Link funcione sin restricciones de batería. Sin ello, se le avisa en cuanto el teléfono se despierta.",
   "Show times": "Mostrar tiempos",
-  "Shows when each message was sent, how long each step ran, and how long Hermes took to answer.": "Muestra cuándo se envió cada mensaje, cuánto duró cada paso y cuánto tardó Hermes en responder.",
+  "Shows when each message was sent, how long each step ran, how long the answer took and how fast the model wrote it.": "Muestra cuándo se envió cada mensaje, cuánto duró cada paso, cuánto tardó la respuesta y a qué velocidad la escribió el modelo.",
   "Let Hermes act without asking": "Dejar que Hermes actúe sin preguntar",
   "Applies to new chats. When off, Hermes asks here before it runs commands that need approval.": "Se aplica a los chats nuevos. Si está desactivado, Hermes pregunta aquí antes de ejecutar comandos que requieren aprobación.",
   "Privacy": "Privacidad",
@@ -299,5 +299,7 @@
   "The app uses one PC at a time. Each PC has its own chats and its own models.": "La aplicación usa un PC cada vez. Cada PC tiene sus propios chats y sus propios modelos.",
   "Unpair from %s": "Desvincular de %s",
   "The other PCs stay paired.": "Los demás PC siguen vinculados.",
-  "That chat is on a PC this phone is no longer paired with.": "Ese chat está en un PC con el que este teléfono ya no está vinculado."
+  "That chat is on a PC this phone is no longer paired with.": "Ese chat está en un PC con el que este teléfono ya no está vinculado.",
+  "%s tok/s": "%s tok/s",
+  "Go to the newest message": "Ir al mensaje más reciente"
 }

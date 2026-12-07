@@ -70,6 +70,8 @@ data class AssistantItem(
     val at: Long = System.currentTimeMillis(),
     /** Time from the question to this text, in milliseconds. */
     val took: Long? = null,
+    /** How fast the model wrote this answer, in tokens a second. Null when that is not known. */
+    val rate: Double? = null,
 ) : Item
 
 data class ToolItem(
@@ -296,6 +298,38 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** When the question being answered was sent. Zero when Hermes is idle. */
     var turnStarted by mutableStateOf(0L)
+
+    // The speed of an answer is the tokens of the model call that wrote it, as the PC counted them,
+    // over the time that call spent writing, from its first piece to its end. Waiting for the model,
+    // the time tools run and the calls that only asked for a tool are left out: Hermes tells the
+    // turn's tokens after every finished call, so what came before the last call can be taken off.
+    // Only a turn that was seen from its start is timed.
+    private var timed = false
+    private var writeFrom = 0L // when the model began to write in the call that is running; 0 while it waits or a tool runs
+    private var writeMs = 0L // how long the call that is running has written
+    private var turnTokens = -1L // the tokens of this turn so far, from Hermes's "session.usage"; -1 until it says
+    private var tokensBefore = 0L // the turn's tokens before the call that is running; -1 when that is not known
+
+    // Hermes keeps the model's thinking to itself unless a viewer asks for it. Thinking that never
+    // reached the phone was written before the first piece came in, so its tokens are taken out of
+    // the count; the PC says how many they were, as a running total for the chat.
+    private var thinkingSeen = -1L // that total as last told; -1 when this chat has not told it yet
+    private var thinkingBefore = -1L // the total before the call that is running; -1 when not known
+    private var thoughtsCame = false // the call that is running sent its thinking along
+
+    private fun writingStarts() {
+        if (!timed || writeFrom != 0L) return
+        if (tokensBefore < 0) { // the first piece after a tool: Hermes has just told the counts
+            tokensBefore = turnTokens
+            thinkingBefore = thinkingSeen
+        }
+        writeFrom = SystemClock.elapsedRealtime()
+    }
+
+    private fun writingStops() {
+        if (writeFrom != 0L) writeMs += SystemClock.elapsedRealtime() - writeFrom
+        writeFrom = 0L
+    }
     private var askedAt = 0L // when the last spoken question was sent
     private var soundSince = 0L // when the sound began that the words now arriving were made from
         private set
@@ -688,7 +722,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             when (it) {
                 is UserItem -> if (it.text.isNotBlank()) list.put(JSONObject().put("role", "user").put("text", it.text).put("at", it.at).put("voice", it.voice))
                 is AssistantItem -> if (!it.streaming && it.text.isNotBlank()) {
-                    list.put(JSONObject().put("role", "assistant").put("text", it.text).put("thinking", it.thinking).put("at", it.at))
+                    val m = JSONObject().put("role", "assistant").put("text", it.text).put("thinking", it.thinking).put("at", it.at)
+                    it.took?.let { ms -> m.put("took", ms) }
+                    it.rate?.let { r -> m.put("rate", r) }
+                    list.put(m)
                 }
                 else -> {}
             }
@@ -712,7 +749,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 if (m.str("role") == "user") {
                     items += UserItem(key(), m.str("text"), voice = m.optBoolean("voice"), at = m.optLong("at"))
                 } else {
-                    items += AssistantItem(key(), m.str("text"), m.str("thinking"), at = m.optLong("at"))
+                    items += AssistantItem(
+                        key(), m.str("text"), m.str("thinking"), at = m.optLong("at"),
+                        took = m.optLong("took", -1L).takeIf { it >= 0 }, rate = m.optDouble("rate").takeIf { !it.isNaN() },
+                    )
                 }
             }
             title = j.str("title")
@@ -1217,6 +1257,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun onOnline() {
+        timed = false // the connection broke under an answer: its pieces no longer come in as they are written
         eraseTempChats()
         loadModels()
         // A new connection knows nothing about the chat that was open, so open it again.
@@ -1266,6 +1307,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun newChat(kind: ChatKind = ChatKind.Hermes, temporary: Boolean = false) {
         stopSpeaking()
         leaveChat()
+        thinkingSeen = 0L // a chat that has not begun has no thinking behind it
         // A temporary chat with Hermes runs in the profile without notes about the user: nothing
         // Hermes knows goes into it, and nothing said in it becomes a note.
         chatKind = if (temporary && kind == ChatKind.Hermes) ChatKind.Clean else kind
@@ -1536,6 +1578,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             items.addAll(fresh)
             busy = r.optBoolean("running")
             turnStarted = if (busy) (items.lastOrNull { it is UserItem } as UserItem?)?.at ?: 0L else 0L
+            timed = false // an answer picked up on the way was not seen from its start
+            thinkingSeen = -1L // the counts of the chat that was open before say nothing about this one
             val sid = sessionId
             if (sid != null) {
                 when {
@@ -1669,6 +1713,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         mergeKey = null
         turnStarted = System.currentTimeMillis()
+        timed = true
+        writeFrom = 0L
+        writeMs = 0L
+        turnTokens = -1L
+        tokensBefore = 0L
+        thinkingBefore = thinkingSeen
+        thoughtsCame = false
         busy = true
         speakNext = voice
         audio.stopPlaying()
@@ -1865,11 +1916,26 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         when (e.str("type")) {
             "message.start" -> busy = true
             "message.delta" -> {
+                writingStarts()
                 appendToStream(text = p.str("text"))
                 if (streaming) speakFeed(filter.feed(p.str("text")))
             }
-            "reasoning.delta" -> appendToStream(thinking = p.str("text"))
+            "reasoning.delta" -> {
+                writingStarts()
+                thoughtsCame = true
+                appendToStream(thinking = p.str("text"))
+            }
+            "tool.generating" -> writingStarts() // the model writes what a tool is to do
+            "session.usage" -> {
+                p.optLong("last_turn_tokens", -1L).let { if (it >= 0) turnTokens = it }
+                p.optLong("reasoning_tokens", -1L).let { if (it >= 0) thinkingSeen = it }
+            }
             "tool.start" -> {
+                writingStops()
+                writeMs = 0L // the call that asked for the tool is over; the next one is timed afresh
+                tokensBefore = -1L
+                thinkingBefore = -1L
+                thoughtsCame = false
                 sealStream()
                 items += ToolItem(key(), p.str("name", "tool"), false)
             }
@@ -1931,13 +1997,24 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         var i = streamingIndex()
         val now = System.currentTimeMillis()
         val took = if (turnStarted > 0) now - turnStarted else null
+        writingStops()
+        // A chat with the model alone brings the count in this event; Hermes said it just before.
+        val own = p.optLong("turn_tokens", -1L) // a chat with the model alone: counted on the way, thinking already seen to
+        val all = own.takeIf { it > 0 } ?: turnTokens
+        var tokens = if (all > 0 && tokensBefore >= 0) all - tokensBefore else -1L
+        if (own <= 0 && tokens > 0 && !thoughtsCame) {
+            // No speed is better than a wrong one: without the count of the hidden thinking none is shown.
+            tokens = if (thinkingBefore >= 0 && thinkingSeen >= thinkingBefore) tokens - (thinkingSeen - thinkingBefore) else -1L
+        }
+        val rate = if (timed && tokens >= 8 && writeMs >= 300) tokens * 1000.0 / writeMs else null
+        timed = false
         if (i < 0 && text.isNotBlank()) {
-            items += AssistantItem(key(), text, at = now, took = took)
+            items += AssistantItem(key(), text, at = now, took = took, rate = rate)
             i = items.lastIndex
         } else if (i >= 0) {
             val a = items[i] as AssistantItem
             // The final text is authoritative: it repairs anything the stream may have lost on the way.
-            items[i] = a.copy(text = text.ifBlank { a.text }, streaming = false, at = now, took = took)
+            items[i] = a.copy(text = text.ifBlank { a.text }, streaming = false, at = now, took = took, rate = rate)
         }
         turnStarted = 0L
         // Tools that never reported their end are not left spinning.
@@ -3118,6 +3195,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private fun speakable(text: String): String =
         withoutMediaLines(text)
             .replace(Regex("(?s)```.*?```"), " (code omitted) ")
+            .let { Maths.plainText(it) } // a formula is read by its signs, not by the commands that set it
             .replace(Regex("[*_#`>|]"), "")
             .filterNot { isPictureSign(it) }
             .replace(Regex("\\s+"), " ").trim()

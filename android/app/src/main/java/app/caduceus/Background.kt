@@ -239,6 +239,7 @@ object Background {
 
     private fun plain(text: String) = withoutMediaLines(text)
         .replace(Regex("(?s)```.*?```"), " (code) ")
+        .let { Maths.plainText(it) }
         .replace(Regex("[*_#`>|]"), "")
         .replace(Regex("\\s+"), " ").trim()
 

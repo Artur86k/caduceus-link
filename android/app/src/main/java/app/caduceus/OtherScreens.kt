@@ -604,7 +604,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
             }
             Choice(
                 tr("Show times"),
-                tr("Shows when each message was sent, how long each step ran, and how long Hermes took to answer."),
+                tr("Shows when each message was sent, how long each step ran, how long the answer took and how fast the model wrote it."),
                 model.showTimes,
             ) { model.changeShowTimes(it) }
             Choice(
@@ -664,5 +664,5 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
 }
 
 object BuildInfo {
-    const val VERSION = "0.1.7"
+    const val VERSION = "0.1.8"
 }

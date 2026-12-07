@@ -156,7 +156,7 @@
   "Allow long tasks while the phone sleeps": "不限制后台运行",
   "Android pauses the network of sleeping apps after a while. For tasks that run longer than about half an hour, allow Caduceus Link to run without battery restrictions. Without it you are told as soon as the phone wakes.": "一段时间后，Android 会暂停休眠应用的网络。对于运行超过约半小时的任务，请允许 Caduceus Link 不受电池限制运行。否则，手机一唤醒您就会收到通知。",
   "Show times": "显示时间",
-  "Shows when each message was sent, how long each step ran, and how long Hermes took to answer.": "显示每条消息的发送时间、每个步骤的耗时，以及 Hermes 回答所用的时间。",
+  "Shows when each message was sent, how long each step ran, how long the answer took and how fast the model wrote it.": "显示每条消息的发送时间、每个步骤的耗时、回答所用的时间，以及模型的书写速度。",
   "Let Hermes act without asking": "允许 Hermes 不经询问直接操作",
   "Applies to new chats. When off, Hermes asks here before it runs commands that need approval.": "适用于新对话。关闭时，Hermes 在运行需要批准的命令前会在此询问。",
   "Privacy": "隐私",
@@ -299,5 +299,7 @@
   "The app uses one PC at a time. Each PC has its own chats and its own models.": "应用一次使用一台电脑。每台电脑有各自的聊天和模型。",
   "Unpair from %s": "取消与 %s 的配对",
   "The other PCs stay paired.": "其他电脑仍保持配对。",
-  "That chat is on a PC this phone is no longer paired with.": "该聊天所在的电脑已不再与这部手机配对。"
+  "That chat is on a PC this phone is no longer paired with.": "该聊天所在的电脑已不再与这部手机配对。",
+  "%s tok/s": "%s 词元/秒",
+  "Go to the newest message": "跳到最新消息"
 }

@@ -156,7 +156,7 @@
   "Allow long tasks while the phone sleeps": "Ne pas restreindre en arrière-plan",
   "Android pauses the network of sleeping apps after a while. For tasks that run longer than about half an hour, allow Caduceus Link to run without battery restrictions. Without it you are told as soon as the phone wakes.": "Android suspend au bout d'un moment le réseau des applications en veille. Pour les tâches de plus d'une demi-heure environ, autorisez Caduceus Link à fonctionner sans restriction de batterie. Sinon, vous êtes prévenu dès que le téléphone se réveille.",
   "Show times": "Afficher les durées",
-  "Shows when each message was sent, how long each step ran, and how long Hermes took to answer.": "Indique quand chaque message a été envoyé, combien de temps chaque étape a duré et combien de temps Hermes a mis à répondre.",
+  "Shows when each message was sent, how long each step ran, how long the answer took and how fast the model wrote it.": "Indique quand chaque message a été envoyé, combien de temps chaque étape a duré, combien de temps la réponse a pris et à quelle vitesse le modèle l'a écrite.",
   "Let Hermes act without asking": "Laisser Hermes agir sans demander",
   "Applies to new chats. When off, Hermes asks here before it runs commands that need approval.": "S'applique aux nouvelles discussions. Si désactivé, Hermes demande ici avant d'exécuter des commandes qui nécessitent un accord.",
   "Privacy": "Confidentialité",
@@ -299,5 +299,7 @@
   "The app uses one PC at a time. Each PC has its own chats and its own models.": "L'application utilise un PC à la fois. Chaque PC a ses propres discussions et ses propres modèles.",
   "Unpair from %s": "Dissocier de %s",
   "The other PCs stay paired.": "Les autres PC restent associés.",
-  "That chat is on a PC this phone is no longer paired with.": "Cette discussion se trouve sur un PC auquel ce téléphone n'est plus associé."
+  "That chat is on a PC this phone is no longer paired with.": "Cette discussion se trouve sur un PC auquel ce téléphone n'est plus associé.",
+  "%s tok/s": "%s tok/s",
+  "Go to the newest message": "Aller au dernier message"
 }

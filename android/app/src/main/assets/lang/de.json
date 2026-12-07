@@ -156,7 +156,7 @@
   "Allow long tasks while the phone sleeps": "Im Hintergrund nicht einschränken",
   "Android pauses the network of sleeping apps after a while. For tasks that run longer than about half an hour, allow Caduceus Link to run without battery restrictions. Without it you are told as soon as the phone wakes.": "Android pausiert nach einer Weile das Netzwerk ruhender Apps. Für Aufgaben, die länger als etwa eine halbe Stunde laufen, erlauben Sie Caduceus Link, ohne Akkubeschränkungen zu laufen. Ohne das erfahren Sie das Ergebnis, sobald das Telefon aufwacht.",
   "Show times": "Zeiten anzeigen",
-  "Shows when each message was sent, how long each step ran, and how long Hermes took to answer.": "Zeigt, wann jede Nachricht gesendet wurde, wie lange jeder Schritt lief und wie lange Hermes für die Antwort brauchte.",
+  "Shows when each message was sent, how long each step ran, how long the answer took and how fast the model wrote it.": "Zeigt, wann jede Nachricht gesendet wurde, wie lange jeder Schritt lief, wie lange die Antwort brauchte und wie schnell das Modell sie schrieb.",
   "Let Hermes act without asking": "Hermes ohne Nachfrage handeln lassen",
   "Applies to new chats. When off, Hermes asks here before it runs commands that need approval.": "Gilt für neue Chats. Wenn aus, fragt Hermes hier nach, bevor es Befehle ausführt, die eine Erlaubnis brauchen.",
   "Privacy": "Datenschutz",
@@ -299,5 +299,7 @@
   "The app uses one PC at a time. Each PC has its own chats and its own models.": "Die App verwendet jeweils einen PC. Jeder PC hat seine eigenen Chats und seine eigenen Modelle.",
   "Unpair from %s": "Von %s entkoppeln",
   "The other PCs stay paired.": "Die anderen PCs bleiben gekoppelt.",
-  "That chat is on a PC this phone is no longer paired with.": "Dieser Chat liegt auf einem PC, mit dem dieses Telefon nicht mehr gekoppelt ist."
+  "That chat is on a PC this phone is no longer paired with.": "Dieser Chat liegt auf einem PC, mit dem dieses Telefon nicht mehr gekoppelt ist.",
+  "%s tok/s": "%s Tok/s",
+  "Go to the newest message": "Zur neuesten Nachricht"
 }

@@ -49,6 +49,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -95,6 +96,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import java.io.File
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 
 /**
  * A small round button that floats above the chat. All buttons on the chat screen are this one,
@@ -157,22 +160,48 @@ private fun ChatBody(model: AppModel, onSessions: () -> Unit, onSettings: () -> 
         }
     }
 
-    // Keep the newest words in view, unless the reader has scrolled up to look at something.
-    // Only a finger on the list changes that choice; the keyboard opening or new text arriving does not.
-    var dragged by remember { mutableStateOf(false) }
-    LaunchedEffect(list) {
-        list.interactionSource.interactions.collect { if (it is androidx.compose.foundation.interaction.DragInteraction.Start) dragged = true }
-    }
-    LaunchedEffect(list.isScrollInProgress) {
-        if (!list.isScrollInProgress && dragged) {
-            dragged = false
-            follow = !list.canScrollForward
+    // The newest words stay in view while the chat stands at its end. The reader's own movement
+    // decides, at once and not only when the list has come to rest, because a fast model adds lines
+    // while the list is still settling: moving towards older text lets go of the end, so an answer
+    // that is still being written can be read from any place, and reaching the end takes hold of
+    // it again. The keyboard opening or new text arriving does not change that choice. Only the
+    // finger and the slide it starts come through here; the app's own jumps to the end do not.
+    val nearPx = with(density) { 64.dp.roundToPx() }
+    val reader = remember(list, nearPx) {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            override fun onPreScroll(
+                available: androidx.compose.ui.geometry.Offset,
+                source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
+            ): androidx.compose.ui.geometry.Offset {
+                if (available.y > 0.5f) follow = false // towards older text
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: androidx.compose.ui.geometry.Offset,
+                available: androidx.compose.ui.geometry.Offset,
+                source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
+            ): androidx.compose.ui.geometry.Offset {
+                if ((consumed.y < 0f || available.y < 0f) && list.atEnd(nearPx)) follow = true // towards the end, and there
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
         }
     }
+    // A list that was let go and comes to rest at its end, however it got there, follows again.
+    LaunchedEffect(list) {
+        androidx.compose.runtime.snapshotFlow { list.isScrollInProgress }.collectLatest { moving ->
+            if (!moving && !follow) {
+                kotlinx.coroutines.delay(120)
+                if (list.atEnd(nearPx)) follow = true
+            }
+        }
+    }
+    // The reader is somewhere else in the chat and there is more below.
+    val away by remember { androidx.compose.runtime.derivedStateOf { !follow && list.canScrollForward } }
     val count = model.items.size
     val tail = (model.items.lastOrNull() as? AssistantItem)?.let { it.text.length + it.thinking.length } ?: 0
     val viewport by remember { androidx.compose.runtime.derivedStateOf { list.layoutInfo.viewportSize.height } }
-    LaunchedEffect(count, tail, model.busy, viewport, model.sessionId, bottomPx) {
+    LaunchedEffect(count, tail, model.busy, viewport, model.sessionId, bottomPx, follow) {
         if (follow && count > 0) list.scrollToItem(count)
     }
 
@@ -196,7 +225,7 @@ private fun ChatBody(model: AppModel, onSessions: () -> Unit, onSettings: () -> 
         }
         LazyColumn(
             state = list,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().nestedScroll(reader),
             contentPadding = PaddingValues(
                 start = 12.dp, end = 12.dp,
                 top = with(density) { topPx.toDp() }, bottom = with(density) { bottomPx.toDp() },
@@ -292,6 +321,13 @@ private fun ChatBody(model: AppModel, onSessions: () -> Unit, onSettings: () -> 
                 .navigationBarsPadding().padding(top = 22.dp),
         ) {
             InputBar(model, link.online, onSent = { follow = true })
+        }
+        // One tap back to the newest words, for a reader who is somewhere else in the chat.
+        if (away) {
+            FloatButton(
+                rememberVectorPainter(Icons.Filled.KeyboardArrowDown), tr("Go to the newest message"),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = with(density) { bottomPx.toDp() } + 6.dp),
+            ) { follow = true }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = with(density) { bottomPx.toDp() }))
     }
@@ -427,6 +463,18 @@ fun clock(ms: Long): String {
     val today = (System.currentTimeMillis() + zone.getOffset(System.currentTimeMillis())) / day == (ms + zone.getOffset(ms)) / day
     return java.text.SimpleDateFormat(if (today) "HH:mm:ss" else "d MMM, HH:mm", Lang.locale).format(java.util.Date(ms))
 }
+
+/** Whether the end of the list is in view, give or take [slackPx]: new lines may have come in while it was sliding. */
+private fun androidx.compose.foundation.lazy.LazyListState.atEnd(slackPx: Int): Boolean {
+    if (!canScrollForward) return true
+    val info = layoutInfo
+    val last = info.visibleItemsInfo.lastOrNull() ?: return true
+    if (last.index < info.totalItemsCount - 1) return false
+    return last.offset + last.size - (info.viewportEndOffset - info.afterContentPadding) <= slackPx
+}
+
+/** A speed for reading: 7.4 below ten, whole numbers from there. */
+fun speed(perSecond: Double): String = String.format(Lang.locale, if (perSecond < 10) "%.1f" else "%.0f", perSecond)
 
 /** A length of time in plain words: 8 s, 2 min 05 s, 1 h 03 min. */
 fun span(ms: Long): String {
@@ -734,7 +782,10 @@ private fun AssistantBlock(item: AssistantItem, model: AppModel, onZoom: (File) 
                     )
                 }
                 if (model.showTimes && item.at > 0) {
-                    TimeNote("  " + clock(item.at) + (item.took?.let { "  ·  " + tr("after %s", span(it)) } ?: ""))
+                    TimeNote(
+                        "  " + clock(item.at) + (item.took?.let { "  ·  " + tr("after %s", span(it)) } ?: "") +
+                            (item.rate?.let { "  ·  " + tr("%s tok/s", speed(it)) } ?: ""),
+                    )
                 }
             }
         }
