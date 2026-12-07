@@ -608,6 +608,11 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
                 model.showTimes,
             ) { model.changeShowTimes(it) }
             Choice(
+                tr("Suggest next messages"),
+                tr("After an answer the model proposes up to three messages you might send next. Tap one to put it into the message field. This takes a second or two of the model's time after every answer. It works only when the chat's model runs on your PC: nothing is sent to a cloud model for it."),
+                model.suggest,
+            ) { model.changeSuggest(it) }
+            Choice(
                 tr("Let Hermes act without asking"),
                 tr("Applies to new chats. When off, Hermes asks here before it runs commands that need approval."),
                 model.autoApprove,
@@ -621,7 +626,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
 
             Text(tr("Privacy"), style = MaterialTheme.typography.titleMedium)
             Text(
-                tr("Messages, pictures and voice are encrypted on this phone and decrypted only on your PC. The relay passes on sealed data and cannot read it. The app contacts no other server, has no account, no analytics and no ads. Its source code is public."),
+                tr("Messages, pictures and voice are encrypted on this phone and decrypted only on your PC. The relay passes on sealed data and cannot read it. The app has no account, no analytics and no ads, and it contacts no other server by itself: only when you tap \"Check for updates\" does it ask GitHub for the newest version. Its source code is public."),
                 style = MaterialTheme.typography.bodyMedium,
             )
             Text(
@@ -630,14 +635,53 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
             )
             HorizontalDivider()
 
+            Text(tr("Updates"), style = MaterialTheme.typography.titleMedium)
+            Text("Caduceus Link ${BuildInfo.VERSION}", style = MaterialTheme.typography.bodyLarge)
+            val update = model.update
+            OutlinedButton(
+                onClick = { model.checkForUpdates() },
+                enabled = update !is UpdateState.Checking,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (update is UpdateState.Checking) tr("Checking") else tr("Check for updates")) }
+            when (update) {
+                is UpdateState.Newest -> Text(tr("You have the newest version."), style = MaterialTheme.typography.bodyMedium)
+                is UpdateState.Failed -> Text(
+                    tr("Could not check: %s", update.why),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+                )
+                is UpdateState.Newer -> {
+                    val browser = androidx.compose.ui.platform.LocalContext.current
+                    // A browser is asked for by its kind. An app that has made GitHub's addresses its own,
+                    // as GitHub's own app does, would show the page but not download the file.
+                    val open = { address: String ->
+                        val view = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(address))
+                        val anyBrowser = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.fromParts("https", "", null))
+                            .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+                        runCatching { browser.startActivity(android.content.Intent(view).apply { selector = anyBrowser }) }
+                            .onFailure { runCatching { browser.startActivity(view) } }
+                        Unit
+                    }
+                    Text(tr("Version %s is available.", update.release.version), style = MaterialTheme.typography.bodyLarge)
+                    update.release.apk?.let { file ->
+                        androidx.compose.material3.Button(onClick = { open(file) }, modifier = Modifier.fillMaxWidth()) { Text(tr("Download the app")) }
+                    }
+                    OutlinedButton(onClick = { open(update.release.page) }, modifier = Modifier.fillMaxWidth()) { Text(tr("What is new")) }
+                    Text(
+                        tr("Your browser downloads the file. Open it to install the new version over this one. Update Caduceus Link Desktop on the PC as well: it is on the same page."),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                else -> {}
+            }
+            Text(
+                tr("The check asks GitHub, where the app is published, for the newest version. It happens only when you tap the button."),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            HorizontalDivider()
+
             OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) {
                 Text(if (model.pcs.size > 1) tr("Unpair from %s", model.pairing.pc.ifEmpty { tr("the PC") }) else tr("Unpair this phone"))
             }
-            Text(
-                "Caduceus Link ${BuildInfo.VERSION}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
     if (confirm) {
@@ -664,5 +708,5 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
 }
 
 object BuildInfo {
-    const val VERSION = "0.1.8"
+    const val VERSION = "0.1.9"
 }

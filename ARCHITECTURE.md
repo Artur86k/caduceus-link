@@ -4,7 +4,7 @@ Caduceus Link lets you talk to an AI agent that runs on your own computer from y
 
 This document describes every layer, from the language model on the PC to the app on the phone, and how they fit together. It is written for people who want to run, review or change the software.
 
-Version described: 0.1.8.
+Version described: 0.1.9.
 
 ---
 
@@ -256,6 +256,7 @@ The native boundary is five functions that carry bytes: `call`, `nextEvent`, `ne
 | `loudness.go` | Tells the speaker from what the phone leaves of its own voice, by how loud a sound is against the speaker's usual level |
 | `rawchat.go` | A chat with the model alone, past Hermes (see section 10) |
 | `wake.go` | Asks the PC to load the model when the app is opened |
+| `suggest.go` | Asks the PC for messages the user might send next, and gives the request up when the model is wanted for something else |
 
 ### 6.3 Requests through the bridge
 
@@ -264,6 +265,7 @@ The native boundary is five functions that carry bytes: `call`, `nextEvent`, `ne
 | Set-up | `init`, `info`, `describe_code`, `pair`, `forget`, `start`, `stop`, `reconnect`, `state` |
 | Several PCs | `use` (go over to the pairing in another folder), `pair_in`, `info_in`, `forget_in` |
 | Hermes | `call` (any gateway method), `post`, `get_file`, `attach` |
+| The model alone | `raw_chat`, `raw_stop`, `wake`, `suggest`, `suggest_stop` |
 | Speech in | `transcribe`, `listen_start`, `listen_stop`, `listen_loud` |
 | Speech out | `speak`, `speak_start`, `speak_text`, `speak_done`, `speak_stop`, `speak_mode`, `phone_voices` |
 | Voice settings | `voice_get`, `voice_set`, `speech_language_set` |
@@ -283,6 +285,7 @@ The native boundary is five functions that carry bytes: `call`, `nextEvent`, `ne
 | `Math.kt` | Reads formulas in the notation of TeX and draws them with the phone's own fonts |
 | `Theme.kt`, `Lang.kt` | Colours, and the language of the app's own words |
 | `Save.kt` | Saves a picture or a file from a chat to the phone's storage |
+| `Updates.kt` | Asks GitHub for the newest version when the user taps "Check for updates", and hands its address to the browser |
 | `Diag.kt` | An optional recording of a voice conversation, for finding faults. Off unless the user starts it |
 | `Link.kt`, `Native.kt` | The Kotlin side of the bridge |
 
@@ -444,6 +447,8 @@ Caduceus Link Desktop is the PC agent with a control window:
 - On Linux the same is done with what a desktop installation has. A menu entry (from the package, or written for the user when the program runs unpacked) and the window class `caduceus-link-desktop` give the window its own icon in the dock, although a Chromium-type browser draws it. The icon in the top bar is a StatusNotifierItem with a two-line menu, served over D-Bus by a small Python helper kept inside the program. Starting at login is a file in `~/.config/autostart`. Messages and the file dialog are `zenity`. Each of these is left out quietly where its tool is missing.
 - It lets a phone talk to the model alone. For a chat of the kind "model only" the app sends the whole conversation to `POST /caduceus/model/chat`. The agent answers this itself: it finds the model server in Hermes's settings and, only if that server is on the same PC, passes the conversation on and streams the answer back. When the model Hermes uses by default is a cloud one, the agent takes the first model server on the same PC that Hermes has in its settings and that answers; a cloud model is never used for such a chat. Hermes never sees such a chat, and it is kept on the phone only.
 - It wakes the language model early. When the app is opened on a phone, it sends `POST /caduceus/wake`, which the agent answers itself and never passes to Hermes. The agent reads from Hermes's settings which model server Hermes uses and, only if that server is on the same PC, asks it for a single word, which makes it load the model. The app also says which model the chat on screen needs: the one picked in the app, or the model alone. That model is woken when it is on the same PC, also when the model Hermes uses by default is a cloud one. The phone is told how long that took; while it is still loading, the app shows this and says it aloud.
+
+- It suggests what to send next. When an answer is complete and the user has turned this on, the app sends the user's last message and the answer to `POST /caduceus/model/suggest`. The agent answers this itself, in `suggest.go`: it asks the model that wrote the answer for a few short messages the user might send next, with thinking switched off, and returns them as a list. Hermes never sees the request, so nothing is added to the chat. Only a model on the same PC is asked: when the chat runs on a cloud model the list comes back empty, nothing is sent anywhere, and no local model is loaded in its place. The request ends when the phone hangs up, which it does the moment the user sends a message, so the model is free for it at once. A model server that keeps one prompt in memory reads the chat's prompt again on the next turn; one that parks conversations does not.
 
 The same agent can be run without a window with `caduceus agent run`.
 

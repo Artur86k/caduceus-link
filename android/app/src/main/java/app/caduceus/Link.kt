@@ -130,7 +130,7 @@ object Link {
                         when (e.str("t")) {
                             "state" -> state.value = LinkState(e.str("state"), e.str("detail"))
                             "event" -> e.optJSONObject("e")?.let { events.tryEmit(it) }
-                            "voice", "speech", "wake" -> voice.tryEmit(e)
+                            "voice", "speech", "wake", "suggest" -> voice.tryEmit(e)
                         }
                     } catch (_: Exception) {
                     }
@@ -267,6 +267,15 @@ object Link {
      * [model] is the model picked for the chat on screen, [direct] says that the chat goes to the model alone.
      */
     fun wake(model: String, direct: Boolean) = lane(JSONObject().put("op", "wake").put("model", model).put("direct", direct))
+
+    /**
+     * Asks the PC for messages the user might send next. The answer comes as one "suggest" event
+     * that carries [run]. [ask] names the chat's model and holds the last message and its answer.
+     */
+    fun suggest(run: String, ask: JSONObject) = lane(JSONObject().put("op", "suggest").put("code", run).put("params", ask))
+
+    /** Gives up the request for suggestions that is on its way: the model is wanted for something else. */
+    fun suggestStop() = lane(JSONObject().put("op", "suggest_stop"))
 
     fun speakStart() = lane(JSONObject().put("op", "speak_start"))
 

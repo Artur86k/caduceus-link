@@ -12,7 +12,7 @@ Caduceus Link is a private link between an Android phone and [Hermes Agent](http
 
 There are no accounts, no passwords and no service of ours in between. The only server is your own.
 
-> **State.** This is version 0.1.8, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
+> **State.** This is version 0.1.9, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
 
 ---
 
@@ -103,6 +103,8 @@ sequenceDiagram
 - **Choose the kind of chat**: with Hermes's memory, without it, straight to the model, or temporary. See [Kinds of chat](#kinds-of-chat).
 - **Use several PCs.** One phone can be paired with more than one PC, each with its own Hermes. You pick the PC in the settings or above the list of chats. Each PC has its own key, chats and models.
 - **Set the thinking level** per chat, rename, put away and erase chats, take a message back.
+- **Get suggestions for the next message.** After an answer, the model on the PC can propose up to three short messages you might send next; a tap puts one into the message field. Off until you turn it on, and only for chats whose model runs on the PC.
+- **Check for updates** with a button in the settings. The app asks GitHub for the newest version only when you tap it, and your browser downloads the new file.
 - **Get a notification** when a long task is done or Hermes needs an answer. No push service is involved.
 - **Seven languages** for the app's own words: English, German, Spanish, French, Russian, Ukrainian, Chinese.
 

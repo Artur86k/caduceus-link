@@ -359,6 +359,10 @@ func (p *hermesProxy) handle(w http.ResponseWriter, r *http.Request) {
 		p.handleModelChat(w, r) // a chat with the model alone: Hermes is not asked
 		return
 	}
+	if r.URL.Path == SuggestPath {
+		p.handleSuggest(w, r) // messages the user might send next: Hermes is not asked either
+		return
+	}
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == ForgetPath:
 		p.handleForget(w, r)

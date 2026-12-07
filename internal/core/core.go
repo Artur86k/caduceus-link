@@ -88,6 +88,8 @@ type Core struct {
 	plainSpeak   bool                          // the PC runs an agent from before the local voice: Hermes's voice is asked at its own path
 	waking       bool                          // a request to load the model is on its way
 	raw          map[string]context.CancelFunc // answers being written in chats with the model alone
+	suggestStop  context.CancelFunc            // gives up the request for suggestions that is on its way
+	suggestRun   string                        // and the name it was asked under
 	audio        *audioQueue
 	listener     *listener // the conversation being listened to, if any
 
@@ -221,6 +223,7 @@ func (c *Core) Close() {
 	for _, cancel := range raws {
 		cancel()
 	}
+	c.SuggestStop()
 	c.Stop()
 	c.sinkMu.Lock()
 	c.closed = true

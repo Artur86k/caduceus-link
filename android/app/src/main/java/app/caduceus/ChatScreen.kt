@@ -1018,6 +1018,31 @@ private fun InputBar(model: AppModel, online: Boolean, onSent: () -> Unit) {
             }
         }
         if (model.talkOn) TalkPanel(model)
+        // Messages the user might send next. A tap puts one into the field, where it can still be changed.
+        if (model.suggestions.isNotEmpty() && text.isEmpty() && !model.busy && !model.recording && !model.transcribing && !model.talkOn && !question) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (suggestion in model.suggestions) {
+                    Surface(
+                        onClick = { text = suggestion },
+                        shape = RoundedCornerShape(16.dp),
+                        color = scheme.surfaceContainerHighest.copy(alpha = 0.94f),
+                        shadowElevation = 2.dp,
+                        border = BorderStroke(1.dp, scheme.outlineVariant),
+                    ) {
+                        Text(
+                            suggestion,
+                            maxLines = 1,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
+        }
         // The buttons sit on the last line of the field, so they stay in place while the text grows upward.
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             Box(Modifier.padding(bottom = 4.dp)) {

@@ -26,8 +26,8 @@ android {
         applicationId = "app.caduceus"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.1.8"
+        versionCode = 11
+        versionName = "0.1.9"
         // Only the processor types the link library is built for: 64-bit phones and the emulator.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }

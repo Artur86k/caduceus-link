@@ -22,7 +22,7 @@ import (
 )
 
 // Version of the link code inside the app.
-const Version = "0.1.8"
+const Version = "0.1.9"
 
 // maxQueued bounds the events waiting for the app. If the app stops reading, the oldest are dropped.
 const maxQueued = 50000
@@ -321,6 +321,12 @@ func (b *Bridge) Handle(req []byte) []byte {
 		return ok(map[string]bool{"asked": true})
 	case "raw_stop":
 		c.RawStop(r.SessionID)
+		return ok(map[string]bool{"stopped": true})
+	case "suggest":
+		c.Suggest(r.Code, r.Params)
+		return ok(map[string]bool{"asked": true})
+	case "suggest_stop":
+		c.SuggestStop()
 		return ok(map[string]bool{"stopped": true})
 	case "wake":
 		c.Wake(r.Model, r.Direct)

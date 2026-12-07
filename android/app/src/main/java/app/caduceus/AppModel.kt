@@ -289,6 +289,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var showTimes by mutableStateOf(prefs.getBoolean("timestamps", false))
         private set
 
+    /** After an answer, the model on the PC is asked for messages the user might send next. */
+    var suggest by mutableStateOf(prefs.getBoolean("suggest", false))
+        private set
+
     /**
      * How hard Hermes thinks in this chat: "" for the level set in Hermes itself, or one of
      * none, low, medium, high. The last choice is remembered and used for new chats.
@@ -520,6 +524,79 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     // interrupts, Hermes has no idea how far the voice had got. The app does. It keeps what was
     // not said yet: "go on" then reads on from that very word, without asking Hermes again, and
     // anything else the user says reaches Hermes with a note of the last words that were heard.
+
+    // ---- messages the user might send next ----
+    //
+    // When an answer is complete, the PC is asked for a few short messages the user might send
+    // next, and they are offered above the message field. The model that wrote the answer writes
+    // them, in a short request of its own that Hermes never sees. Only a model on the PC is asked:
+    // for an answer of a cloud model there are no suggestions, and nothing is sent anywhere.
+    // The model serves one request at a time, so the request is given up the moment the user
+    // sends something.
+
+    /** What is offered for the chat on screen. Empty most of the time. */
+    var suggestions by mutableStateOf<List<String>>(emptyList())
+        private set
+    private var suggestRuns = 0
+    private var suggestRun: String? = null // the request that is on its way, by the name it was asked under
+    private var stopAsked = false // the user stopped the answer that is being written
+
+    /** Forgets what is offered and gives up a request that is on its way. */
+    private fun dropSuggestions() {
+        if (suggestRun != null) {
+            suggestRun = null
+            Link.suggestStop()
+        }
+        if (suggestions.isNotEmpty()) suggestions = emptyList()
+    }
+
+    private fun askSuggestions(answer: AssistantItem) {
+        if (!suggest || talkOn || !Background.foreground || !Link.state.value.online) return
+        val direct = chatKind == ChatKind.Raw
+        val shown = shownModel
+        if (!direct && shown?.local != true) return // only a model on the PC is asked
+        val asked = items.lastOrNull { it is UserItem } as UserItem? ?: return
+        if (asked.voice || asked.text.isBlank()) return // somebody who talks does not tap suggestions
+        if (items.any { (it is QuestionItem && !it.answered) || (it is ApprovalItem && it.answer == null) }) return
+        val said = withoutMediaLines(answer.text).trim()
+        if (said.isEmpty()) return
+        val run = "s" + (++suggestRuns)
+        suggestRun = run
+        Link.suggest(
+            run,
+            JSONObject().put("model", if (direct) "" else shown?.model.orEmpty()).put("direct", direct)
+                .put("user", asked.text.take(3000))
+                // The PC passes on the beginning and the end of a long answer. The middle is not sent at all.
+                .put("answer", if (said.length > 8000) said.take(2500) + "\n" + said.takeLast(5000) else said)
+                .put("count", 3),
+        )
+    }
+
+    private fun onSuggest(e: JSONObject) {
+        if (e.str("run") != suggestRun) return // an answer to a request that was given up
+        suggestRun = null
+        if (busy || !suggest) return
+        suggestions = strings(e.optJSONArray("list")).map { it.trim() }.filter { it.isNotEmpty() && it.length <= 120 }.take(4)
+    }
+
+    // ---- a newer version ----
+
+    /** What the last look for a newer version found. The app looks only when asked to. */
+    var update by mutableStateOf<UpdateState>(UpdateState.Unknown)
+        private set
+
+    fun checkForUpdates() {
+        if (update is UpdateState.Checking) return
+        update = UpdateState.Checking
+        viewModelScope.launch {
+            update = try {
+                val found = Updates.newest()
+                if (Updates.newer(found.version, BuildInfo.VERSION)) UpdateState.Newer(found) else UpdateState.Newest
+            } catch (e: Exception) {
+                UpdateState.Failed(e.message ?: e.javaClass.simpleName)
+            }
+        }
+    }
 
     // ---- the kind of chat ----
 
@@ -1280,6 +1357,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
      */
     private fun leaveChat() {
         chatEpoch++
+        dropSuggestions()
         if (chatKind == ChatKind.Raw) sessionId?.let { Link.rawStop(it) } // nobody is waiting for that answer any more
         carry = ""
         lastSpoken = ""
@@ -1580,6 +1658,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             turnStarted = if (busy) (items.lastOrNull { it is UserItem } as UserItem?)?.at ?: 0L else 0L
             timed = false // an answer picked up on the way was not seen from its start
             thinkingSeen = -1L // the counts of the chat that was open before say nothing about this one
+            if (!busy) learnThinkingCount(sessionId)
             val sid = sessionId
             if (sid != null) {
                 when {
@@ -1597,6 +1676,21 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             }
         }
         loading = false
+    }
+
+    /**
+     * Asks Hermes how many tokens of thinking the chat has behind it. Hermes tells that number
+     * with every answer, as a total, and the app needs the total from before an answer to know how
+     * much of the answer was thinking it did not see. Without it no speed is shown for the first
+     * answer after a chat was opened, or after the link came back.
+     */
+    private fun learnThinkingCount(sid: String?) {
+        sid ?: return
+        val epoch = chatEpoch
+        viewModelScope.launch {
+            val told = runCatching { hermes("session.stats", JSONObject().put("session_id", sid), 20).optLong("reasoning_tokens", -1L) }.getOrDefault(-1L)
+            if (told >= 0 && epoch == chatEpoch && sessionId == sid && thinkingSeen < 0 && !busy) thinkingSeen = told
+        }
     }
 
     private fun contentText(c: Any?): String = when (c) {
@@ -1671,6 +1765,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         noteChatModel(r.optJSONObject("info"))
         if (temporary) rememberTemp(sid)
         sessionId = sid
+        // A chat that has just begun has no thinking behind it. The message that began it is on
+        // its way already, so the count from before it is set here as well.
+        thinkingSeen = 0L
+        if (thinkingBefore < 0) thinkingBefore = 0L
         if (!r.isNull("execution_generation")) generation = r.optLong("execution_generation")
         if (!r.isNull("revision")) revision = r.optLong("revision")
         return sid
@@ -1686,6 +1784,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             message = tr("Pictures and files need a Hermes chat.")
             return
         }
+        dropSuggestions() // the model is wanted for the message itself now
+        stopAsked = false
 
         // Hermes asked a question: the next thing typed is the answer to it.
         val open = items.lastOrNull { it is QuestionItem && !it.answered } as QuestionItem?
@@ -1837,6 +1937,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun stop() {
         val sid = sessionId ?: return
+        stopAsked = true
         if (chatKind == ChatKind.Raw) {
             Link.rawStop(sid) // the answer so far is kept: it arrives as a finished, interrupted answer
             return
@@ -1909,12 +2010,17 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (e.str("admission_id").let { it.isNotEmpty() && it in cancelled }) return // an answer to a message that was taken back
         if (warming) { // the throwaway message is never shown
             if (e.str("type") == "message.complete") warmed?.complete(Unit)
+            // The thinking it cost is counted all the same, or the first real answer would seem to hold it.
+            if (e.str("type") == "session.usage") e.optJSONObject("payload")?.optLong("reasoning_tokens", -1L)?.let { if (it >= 0) thinkingSeen = it }
             return
         }
         val p = e.optJSONObject("payload") ?: JSONObject()
         if (!p.isNull("execution_generation")) generation = p.optLong("execution_generation")
         when (e.str("type")) {
-            "message.start" -> busy = true
+            "message.start" -> {
+                busy = true
+                dropSuggestions() // an answer is being written, perhaps to a message sent from elsewhere
+            }
             "message.delta" -> {
                 writingStarts()
                 appendToStream(text = p.str("text"))
@@ -2049,6 +2155,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             speak(done)
         }
         speakNext = false
+        val broken = stopAsked || p.optBoolean("interrupted") || (!p.isNull("error") && p.str("error").isNotBlank())
+        stopAsked = false
+        if (!broken) askSuggestions(done)
     }
 
     // ---- files coming from the PC ----
@@ -2468,6 +2577,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun startTalk() {
         if (talkOn) return
         if (!maySend()) return
+        dropSuggestions()
         stopSpeaking()
         audio.enterConversation()
         pickMic()
@@ -2705,6 +2815,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             "wake" -> onWake(e)
+            "suggest" -> onSuggest(e)
             "voice" -> if (talkOn) when (e.str("e")) {
                 "level" -> {
                     talkLevel = e.optDouble("v", 0.0).toFloat()
@@ -3120,6 +3231,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun changeShowTimes(on: Boolean) {
         showTimes = on
         prefs.edit().putBoolean("timestamps", on).apply()
+    }
+
+    fun changeSuggest(on: Boolean) {
+        suggest = on
+        prefs.edit().putBoolean("suggest", on).apply()
+        if (!on) dropSuggestions()
     }
 
     fun changeAutoApprove(on: Boolean) {
