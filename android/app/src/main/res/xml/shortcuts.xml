@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the app's icon offers when it is pressed and held. Each opens the app with a word on what to do. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="talk"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_talk"
+        android:shortcutShortLabel="@string/talk_to_hermes"
+        android:shortcutLongLabel="@string/talk_to_hermes">
+        <intent
+            android:action="app.caduceus.TALK"
+            android:targetPackage="app.caduceus"
+            android:targetClass="app.caduceus.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="new_chat"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_chat"
+        android:shortcutShortLabel="@string/new_chat"
+        android:shortcutLongLabel="@string/new_chat">
+        <intent
+            android:action="app.caduceus.NEW_CHAT"
+            android:targetPackage="app.caduceus"
+            android:targetClass="app.caduceus.MainActivity" />
+    </shortcut>
+</shortcuts>

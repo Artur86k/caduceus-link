@@ -12,7 +12,7 @@ Caduceus Link is a private link between an Android phone and [Hermes Agent](http
 
 There are no accounts, no passwords and no service of ours in between. The only server is your own.
 
-> **State.** This is version 0.1.9, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
+> **State.** This is version 0.1.10, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
 
 ---
 
@@ -103,8 +103,16 @@ sequenceDiagram
 - **Choose the kind of chat**: with Hermes's memory, without it, straight to the model, or temporary. See [Kinds of chat](#kinds-of-chat).
 - **Use several PCs.** One phone can be paired with more than one PC, each with its own Hermes. You pick the PC in the settings or above the list of chats. Each PC has its own key, chats and models.
 - **Set the thinking level** per chat, rename, put away and erase chats, take a message back.
+- **Share into the app.** Text, links, pictures and files that another app shares land in the message field of a new chat.
+- **Ask again.** The newest message can be changed and asked anew, and the answer to it can be written again. Messages with pictures or files are left out of this.
+- **Copy** an answer or a piece of code with one tap.
+- **Find, pin and keep chats.** The list of chats has a search field, a chat can be pinned to the top, and any chat can be saved or shared as a Markdown file. Chats with Hermes are found by their name and first message, chats with the model alone by everything in them.
+- **Start from an idea.** An empty chat offers a few beginnings of messages. They are part of the app, and the model is not asked for them.
+- **See how the model is doing.** A tap on the chat's title also shows whether the model on the PC is in memory, whether it is answering somebody, and how full the graphics card is.
+- **Start a conversation from outside the app**, with a tile in the phone's quick settings or by pressing and holding the app's icon.
+- **Set the sizes.** The text of the app and the buttons and message field of the chat each have their own size setting. The settings are divided into parts and have a search field.
 - **Get suggestions for the next message.** After an answer, the model on the PC can propose up to three short messages you might send next; a tap puts one into the message field. Off until you turn it on, and only for chats whose model runs on the PC.
-- **Check for updates** with a button in the settings. The app asks GitHub for the newest version only when you tap it, and your browser downloads the new file.
+- **Check for updates** with a button in the settings. The app asks GitHub for the newest version only when you tap it, and your browser downloads the new file. The app also says when Caduceus Link Desktop on the PC is older than itself.
 - **Get a notification** when a long task is done or Hermes needs an answer. No push service is involved.
 - **Seven languages** for the app's own words: English, German, Spanish, French, Russian, Ukrainian, Chinese.
 
@@ -115,6 +123,7 @@ Caduceus Link Desktop on the PC:
 - Installs or updates the relay on your server over SSH, or shows the steps to do it by hand.
 - Can read answers aloud with a voice made on the PC ([Piper](https://github.com/OHF-Voice/piper1-gpl), optional, not included).
 - Loads the local model as soon as you open the app on the phone, so the first answer does not wait for it.
+- Checks for a newer version when you press the button under **Log and about**. It asks GitHub only then, and opens the download page in your browser.
 
 ---
 

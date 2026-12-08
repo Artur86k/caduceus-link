@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -19,9 +20,13 @@ import (
 // passes the conversation to it and streams the answer back. Hermes never sees the chat and
 // nothing about it is stored on the PC.
 //
-// When the model Hermes uses by default is one in the cloud, the chat still never goes there:
-// the agent then takes a model server on this PC that Hermes has in its settings, the first one
-// that answers. Only when there is none is the chat refused.
+// The phone may name the model it wants: the one its user picked in the app. It is taken when
+// Hermes has it in its settings as a model on this PC, and never otherwise, so the phone still
+// reaches nothing but the model servers Hermes knows on this PC.
+//
+// When no such model is named and the model Hermes uses by default is one in the cloud, the chat
+// still never goes there: the agent then takes a model server on this PC that Hermes has in its
+// settings, the first one that answers. Only when there is none is the chat refused.
 //
 // The phone can reach this one request of that one server, and nothing else on the PC.
 
@@ -69,11 +74,21 @@ func serverAnswers(ctx context.Context, rt http.RoundTripper, base string) bool 
 	return resp.StatusCode/100 == 2
 }
 
-// directModel picks the model for a chat with the model alone. It is the model Hermes uses when
-// that one runs on this PC. Otherwise it is the first model server on this PC in the settings of
-// Hermes that answers. fallback is true in that second case. A model in the cloud is never picked.
-func directModel(ctx context.Context, rt http.RoundTripper, config []byte) (base, model string, fallback bool, err error) {
+// directModel picks the model for a chat with the model alone. want is the model picked on the
+// phone, or "": it is taken when Hermes has it in its settings as a model on this PC. It is not
+// asked first whether its server runs: when the user picked a model, no other one answers in its
+// place. Without it, the model is the one Hermes uses when that runs on this PC, and otherwise
+// the first model server on this PC in the settings of Hermes that answers. fallback is true in
+// that last case. A model in the cloud is never picked.
+func directModel(ctx context.Context, rt http.RoundTripper, config []byte, want string) (base, model string, fallback bool, err error) {
 	base, model, local := modelEndpoint(config)
+	if want = strings.TrimSpace(want); want != "" && !(local && want == model) {
+		for _, s := range localServers(config) {
+			if s.model == want {
+				return s.base, s.model, false, nil
+			}
+		}
+	}
 	if local {
 		return base, model, false, nil
 	}
@@ -93,7 +108,7 @@ func directModel(ctx context.Context, rt http.RoundTripper, config []byte) (base
 var thinkingLevels = map[string]bool{"none": true, "minimal": true, "low": true, "medium": true, "high": true}
 
 // modelChatBody turns what the phone sent into the request for the model server. Only the
-// conversation and a few harmless settings are taken over; the model is always the one Hermes uses.
+// conversation and a few harmless settings are taken over; the model is the one directModel chose.
 //
 // With usage the model server is asked to end its answer with the number of tokens it wrote,
 // which the app turns into a speed.
@@ -144,7 +159,11 @@ func (p *hermesProxy) handleModelChat(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	base, model, fallback, err := directModel(look, p.client, config)
+	var picked struct {
+		Model string `json:"model"` // the model picked in the app, if any
+	}
+	json.Unmarshal(fromPhone, &picked)
+	base, model, fallback, err := directModel(look, p.client, config, picked.Model)
 	cancel()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)

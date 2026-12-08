@@ -30,7 +30,8 @@ class MainActivity : ComponentActivity() {
         Lang.load(this)
         ThemeState.load(this)
         setContent { CaduceusTheme { App(model) } }
-        open(intent)
+        // A window that Android builds anew after a pause was opened for something that is done already.
+        if (savedInstanceState == null || intent?.action == Background.OPEN_SESSION) open(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -39,11 +40,46 @@ class MainActivity : ComponentActivity() {
         open(intent)
     }
 
-    /** A tapped notification names the chat it is about. */
+    private val micForTalk = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) model.talkFromOutside() else model.message = tr("The microphone permission is needed for voice.")
+    }
+
+    /**
+     * What the app was opened for. A tapped notification names the chat it is about. Another app
+     * shares text, pictures or files. The tile in the quick settings and the shortcuts on the
+     * app's icon ask for a conversation or for a new chat.
+     */
     private fun open(intent: Intent?) {
-        if (intent?.action != Background.OPEN_SESSION) return
-        intent.getStringExtra("session")?.let { model.openSessionById(it, intent.getStringExtra("pc")) }
-        intent.action = Intent.ACTION_MAIN // so a screen rotation does not open it again
+        intent ?: return
+        // Opened again from the list of recent apps, Android hands over the old request once more.
+        val old = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        when (intent.action) {
+            Background.OPEN_SESSION -> intent.getStringExtra("session")?.let { model.openSessionById(it, intent.getStringExtra("pc")) }
+            TalkTile.TALK -> if (!old) {
+                val allowed = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (allowed) model.talkFromOutside() else micForTalk.launch(android.Manifest.permission.RECORD_AUDIO)
+            }
+            TalkTile.NEW_CHAT -> if (!old) model.newChatFromOutside()
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> if (!old) shared(intent)
+            else -> return
+        }
+        intent.action = Intent.ACTION_MAIN // so that it is not done a second time
+    }
+
+    /** Takes what another app shared: its words, and the pictures and files it points at. */
+    @Suppress("DEPRECATION")
+    private fun shared(intent: Intent) {
+        val words = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty().trim()
+        // A browser shares the address of a page as the text and the name of the page beside it.
+        val name = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().trim()
+        val text = if (name.isNotEmpty() && !words.contains(name)) (name + "\n" + words).trim() else words
+        val files = ArrayList<android.net.Uri>()
+        if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            intent.getParcelableArrayListExtra<android.net.Uri>(Intent.EXTRA_STREAM)?.let { files += it }
+        } else {
+            intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)?.let { files += it }
+        }
+        model.takeShared(text, files.filter { it.scheme == "content" })
     }
 
     override fun onStart() {

@@ -100,7 +100,7 @@ func TestDirectModel(t *testing.T) {
 	ctx := context.Background()
 
 	// The model of Hermes is on this PC: it is taken as it is, and nobody is asked.
-	base, model, fallback, err := directModel(ctx, rt, []byte(`{"model":{"base_url":"`+up.URL+`/v1","default":"mine"}}`))
+	base, model, fallback, err := directModel(ctx, rt, []byte(`{"model":{"base_url":"`+up.URL+`/v1","default":"mine"}}`), "")
 	if err != nil || base != up.URL+"/v1" || model != "mine" || fallback || asked != 0 {
 		t.Fatalf("local default: %q %q %v %v, asked %d", base, model, fallback, err, asked)
 	}
@@ -109,21 +109,53 @@ func TestDirectModel(t *testing.T) {
 	config := `{"model":{"base_url":"https://api.example.com/v1","default":"cloud-big"},"custom_providers":[
 		{"base_url":"` + downURL + `/v1","model":"asleep"},
 		{"base_url":"` + up.URL + `/v1","model":"q4"}]}`
-	base, model, fallback, err = directModel(ctx, rt, []byte(config))
+	base, model, fallback, err = directModel(ctx, rt, []byte(config), "")
 	if err != nil || base != up.URL+"/v1" || model != "q4" || !fallback {
 		t.Fatalf("fallback: %q %q %v %v", base, model, fallback, err)
 	}
 
+	// The phone picked a model on this PC: it is taken, also when another server comes first in
+	// the settings, and also when its server does not answer now. Nobody else answers in its place.
+	asked = 0
+	base, model, fallback, err = directModel(ctx, rt, []byte(config), "q4")
+	if err != nil || base != up.URL+"/v1" || model != "q4" || fallback || asked != 0 {
+		t.Fatalf("picked on the phone: %q %q %v %v, asked %d", base, model, fallback, err, asked)
+	}
+	base, model, fallback, err = directModel(ctx, rt, []byte(config), "asleep")
+	if err != nil || base != downURL+"/v1" || model != "asleep" || fallback {
+		t.Fatalf("picked, its server is down: %q %q %v %v", base, model, fallback, err)
+	}
+
+	// The phone picked a cloud model, or one Hermes does not know: the pick is not obeyed.
+	for _, pick := range []string{"cloud-big", "unknown"} {
+		base, model, fallback, err = directModel(ctx, rt, []byte(config), pick)
+		if err != nil || base != up.URL+"/v1" || model != "q4" || !fallback {
+			t.Fatalf("pick %q: %q %q %v %v", pick, base, model, fallback, err)
+		}
+	}
+
+	// Hermes uses a model on this PC and the phone picked another one on this PC.
+	both := `{"model":{"base_url":"http://127.0.0.1:47831/v1","default":"mine"},"custom_providers":[{"base_url":"` + up.URL + `/v1","model":"q4"}]}`
+	if base, model, _, err = directModel(ctx, rt, []byte(both), "q4"); err != nil || base != up.URL+"/v1" || model != "q4" {
+		t.Fatalf("local default, other local pick: %q %q %v", base, model, err)
+	}
+	if base, model, _, err = directModel(ctx, rt, []byte(both), "mine"); err != nil || base != "http://127.0.0.1:47831/v1" || model != "mine" {
+		t.Fatalf("local default picked: %q %q %v", base, model, err)
+	}
+
 	// Local servers are known, but none runs.
 	config = `{"model":"cloud-big","custom_providers":[{"base_url":"` + downURL + `/v1","model":"asleep"}]}`
-	if _, _, _, err = directModel(ctx, rt, []byte(config)); err != errNoLocalAnswer {
+	if _, _, _, err = directModel(ctx, rt, []byte(config), ""); err != errNoLocalAnswer {
 		t.Fatalf("no server runs: %v", err)
 	}
 
 	// Hermes knows nothing on this PC: the chat is refused, and the cloud is never picked.
 	config = `{"model":{"base_url":"https://api.example.com/v1","default":"cloud-big"},"custom_providers":[{"base_url":"https://other.example.com/v1","model":"far"}]}`
-	if _, _, _, err = directModel(ctx, rt, []byte(config)); err != errNoLocalModel {
+	if _, _, _, err = directModel(ctx, rt, []byte(config), ""); err != errNoLocalModel {
 		t.Fatalf("nothing local: %v", err)
+	}
+	if _, _, _, err = directModel(ctx, rt, []byte(config), "far"); err != errNoLocalModel {
+		t.Fatalf("a pick that is not on this PC: %v", err)
 	}
 }
 

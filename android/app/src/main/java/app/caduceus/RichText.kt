@@ -4,6 +4,10 @@ import android.graphics.BitmapFactory
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -330,6 +334,23 @@ private fun TableBlock(rows: List<List<String>>, color: Color) {
     }
 }
 
+/** The small button in the corner of a piece of code that copies it. */
+@Composable
+private fun CopyCorner(text: String, modifier: Modifier) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.foundation.layout.Box(
+        modifier.padding(4.dp).size(26.dp).clip(RoundedCornerShape(6.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.88f))
+            .clickable(onClickLabel = tr("Copy the code")) { copyOut(context, text) },
+        contentAlignment = androidx.compose.ui.Alignment.Center,
+    ) {
+        androidx.compose.material3.Icon(
+            androidx.compose.ui.res.painterResource(R.drawable.ic_copy), tr("Copy the code"),
+            Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 @Composable
 fun RichText(text: String, color: Color, modifier: Modifier = Modifier) {
     val parts = remember(text) { blocks(text) }
@@ -341,14 +362,17 @@ fun RichText(text: String, color: Color, modifier: Modifier = Modifier) {
                 is Block.Table -> TableBlock(b.rows, color)
                 is Block.Formula -> FormulaBlock(b.source, color)
                 is Block.Code -> Surface(color = codeBackground, shape = RoundedCornerShape(8.dp)) {
-                    Text(
-                        b.text,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                        softWrap = false,
-                        modifier = Modifier.horizontalScroll(rememberScrollState()).padding(10.dp),
-                    )
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth()) {
+                        Text(
+                            b.text,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            softWrap = false,
+                            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(start = 10.dp, top = 10.dp, bottom = 10.dp, end = 38.dp),
+                        )
+                        CopyCorner(b.text, Modifier.align(androidx.compose.ui.Alignment.TopEnd))
+                    }
                 }
             }
         }

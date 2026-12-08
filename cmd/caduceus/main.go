@@ -20,7 +20,7 @@ import (
 	"caduceus/internal/wire"
 )
 
-const version = "0.1.9"
+const version = "0.1.10"
 
 const usage = `caduceus ` + version + ` - private link between a phone and Hermes on a home PC
 
@@ -215,6 +215,7 @@ func agentRun(args []string) error {
 	fs := flag.NewFlagSet("agent run", flag.ExitOnError)
 	dir := fs.String("dir", agent.DefaultDir(), "settings folder")
 	fs.Parse(args)
+	agent.Version = version
 	a, err := agent.New(agent.NewStore(*dir), logger())
 	if err != nil {
 		return err

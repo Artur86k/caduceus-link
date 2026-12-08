@@ -68,7 +68,7 @@ type suggestAnswer struct {
 // on this PC, or when the phone did not say which one it is: then nobody is asked.
 func suggestTarget(ctx context.Context, rt http.RoundTripper, config []byte, ask suggestAsk) (base, model string, ok bool) {
 	if ask.Direct {
-		b, m, _, err := directModel(ctx, rt, config)
+		b, m, _, err := directModel(ctx, rt, config, ask.Model)
 		return b, m, err == nil
 	}
 	if ask.Model == "" {

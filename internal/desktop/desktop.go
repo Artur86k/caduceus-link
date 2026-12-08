@@ -123,6 +123,8 @@ type App struct {
 	done    chan struct{}
 	failure string // why the agent could not start
 	job     *sshJob
+	// The page of a newer version, as the last look for one found it. Empty when there is none.
+	updatePage string
 
 	picking    atomic.Bool // the dialog for choosing a file is open
 	lastPort   int         // the port the window had at the last start, 0 when unknown
@@ -143,6 +145,7 @@ func New(dir, version string) (*App, error) {
 		return nil, err
 	}
 	a := &App{Dir: dir, Version: version, store: agent.NewStore(dir), ring: &logRing{}, prefs: Prefs{PairMinutes: 10}}
+	agent.Version = version // a phone may ask which version of the PC program it talks to
 	if f, err := os.OpenFile(filepath.Join(dir, "desktop.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
 		a.ring.file = f
 	}
@@ -266,6 +269,8 @@ func (a *App) Start() (string, error) {
 	mux.HandleFunc("/api/voice/sample", a.guard(a.handleVoiceSample))
 	mux.HandleFunc("/api/reset", a.guard(a.handleReset))
 	mux.HandleFunc("/api/quit", a.guard(a.handleQuit))
+	mux.HandleFunc("/api/update", a.guard(a.handleUpdate))
+	mux.HandleFunc("/api/update/open", a.guard(a.handleUpdateOpen))
 	mux.HandleFunc("/api/ssh/hostkey", a.guard(a.handleHostKey))
 	mux.HandleFunc("/api/ssh/check", a.guard(a.handleSSHCheck))
 	mux.HandleFunc("/api/ssh/install", a.guard(a.handleSSHInstall))

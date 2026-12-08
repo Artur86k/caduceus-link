@@ -2,7 +2,7 @@
 
 The [README](../README.md) tells you how to install the three parts of Caduceus Link. This guide covers everything around them as well: the language model, Hermes Agent and the settings that make the parts work together. Follow it from top to bottom on a PC that has none of it yet. Every step ends with a check, so you know it works before you go on.
 
-It describes version 0.1.9 and was tried with Hermes Agent 0.23 on Windows 10 and on Ubuntu 24.04.
+It describes version 0.1.10 and was tried with Hermes Agent 0.23 on Windows 10 and on Ubuntu 24.04.
 
 ## What you end up with
 
@@ -102,7 +102,8 @@ The name after `custom:` is the entry's name in small letters, with a hyphen in 
 This entry matters to Caduceus Link in two ways:
 
 - The app's model list offers the models of the servers listed here, next to those of the cloud providers set up in Hermes.
-- When Hermes's default is a cloud model, "model only" chats and the wake-up use the first server in this list that is on the same PC, has a `model` named and answers. Put the server you want first.
+- A "model only" chat uses the model you picked in the app for new chats (tap the title of a new chat), when that model is in this list and on the same PC.
+- With no such pick, and when Hermes's default is a cloud model, "model only" chats and the wake-up use the first server in this list that is on the same PC, has a `model` named and answers. Put the server you want first, or pick the model in the app.
 
 For a cloud model, run `hermes model` and choose the provider. Hermes asks for the key itself.
 
@@ -169,6 +170,9 @@ Then set the app to your taste:
 | How hard the model thinks | The lamp button next to the message field |
 | Reading answers aloud | The speaker button at the top. A voice from the internet stays off until you allow it in **Settings** |
 | Another PC | **Settings**, **PCs**, **Add a PC**: [Set up, 4](../README.md#4-another-pc) |
+| The size of text, buttons and the message field | **Settings**, **Appearance** |
+| A conversation with one tap | **Settings**, **Hands-free conversation**, **Add the tile**, or press and hold the app's icon |
+| Finding a setting | The search field at the top of **Settings** |
 
 A model counts as local when its server's address is the PC itself or an address of a home network. So a model server on another computer at home is shown as local too.
 

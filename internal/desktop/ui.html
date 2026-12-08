@@ -387,6 +387,10 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
         <div class="card">
           <h2>About</h2>
           <div class="sub" id="version"></div>
+          <p style="margin-top:12px"><button id="update-check">Check for updates</button> <button id="update-open" class="hide">Open the download page</button></p>
+          <div class="sub hide" id="update-result"></div>
+          <div class="error hide" id="update-error"></div>
+          <div class="help">The check asks GitHub, where Caduceus Link is published, for the newest version. It happens only when you click the button. Nothing is downloaded or installed by itself: the download page opens in your browser.</div>
           <p style="margin-top:12px"><button id="quit">Quit Caduceus Link Desktop</button></p>
           <div class="help" id="quit-help">Closing this window does not stop Caduceus Link Desktop: it keeps running next to the clock so phones can connect. <b>Quit Caduceus Link Desktop</b> stops it completely until you start it again.</div>
         </div>
@@ -670,6 +674,27 @@ $("reset").addEventListener("click", async () => {
   if (!confirm("This cannot be undone. Delete the connection now?")) return;
   await api("/api/reset", { confirm: "forget everything" });
   endPair(""); go("menu"); refresh();
+});
+$("update-check").addEventListener("click", async e => {
+  const b = e.target;
+  busy(b, true, "Checking");
+  setError("update-error");
+  show("update-open", false);
+  try {
+    const u = await api("/api/update", {});
+    $("update-result").textContent = u.newer
+      ? "Version " + u.newest + " is available. Update the app on your phones as well: it is on the same page."
+      : "You have the newest version.";
+    show("update-result", true);
+    show("update-open", !!u.newer);
+  } catch (err) {
+    show("update-result", false);
+    setError("update-error", err);
+  }
+  busy(b, false, "Check for updates");
+});
+$("update-open").addEventListener("click", async () => {
+  try { await api("/api/update/open", {}); } catch (err) { setError("update-error", err); }
 });
 $("quit").addEventListener("click", async () => {
   if (!confirm("Quit Caduceus Link Desktop? Phones cannot reach Hermes until you start it again.")) return;

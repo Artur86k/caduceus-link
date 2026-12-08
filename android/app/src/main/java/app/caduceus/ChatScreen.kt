@@ -49,6 +49,8 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
@@ -83,6 +85,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -116,9 +119,10 @@ fun FloatButton(
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val scale = ThemeState.controlScale
     Box(
         modifier
-            .size(BUTTON)
+            .size(BUTTON * scale)
             .alpha(if (enabled) 1f else 0.4f)
             .shadow(3.dp, CircleShape)
             .clip(CircleShape)
@@ -126,12 +130,70 @@ fun FloatButton(
             .combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(painter, description, Modifier.size(BUTTON_ICON), tint = tint ?: if (filled) scheme.onPrimary else scheme.onSurface)
+        Icon(painter, description, Modifier.size(BUTTON_ICON * scale), tint = tint ?: if (filled) scheme.onPrimary else scheme.onSurface)
     }
 }
 
+// The smallest size of the round buttons. The setting "Buttons and message field" makes them larger.
 private val BUTTON = 32.dp
 private val BUTTON_ICON = 17.dp
+
+/** A small button under a message: read aloud, copy, answer again, change. */
+@Composable
+private fun SmallAction(painter: Painter, description: String, onClick: () -> Unit) {
+    val scale = ThemeState.controlScale
+    IconButton(onClick = onClick, modifier = Modifier.size(26.dp * scale)) {
+        Icon(painter, description, modifier = Modifier.size(15.dp * scale), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Puts text on the clipboard. Android 13 and later show that themselves; older ones are told here. */
+fun copyOut(context: android.content.Context, text: String) {
+    runCatching {
+        val board = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        board.setPrimaryClip(android.content.ClipData.newPlainText("", text))
+        if (android.os.Build.VERSION.SDK_INT < 33) android.widget.Toast.makeText(context, tr("Copied"), android.widget.Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** Beginnings of messages for an empty chat. A tap puts one into the message field, to be completed there. */
+private val STARTERS = listOf(
+    "What can you do?", "Explain in simple words:", "Help me write", "Summarise this:", "Give me ideas for", "Translate into English:",
+)
+
+/** One more for Hermes, which can look things up. The model alone cannot. */
+private const val STARTER_WEB = "Search the web for"
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun Starters(model: AppModel) {
+    val scheme = MaterialTheme.colorScheme
+    val offered = remember(model.newChats, model.chatKind) {
+        (STARTERS + if (model.chatKind == ChatKind.Raw) emptyList() else listOf(STARTER_WEB)).shuffled().take(4)
+    }
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for (beginning in offered) {
+            val words = tr(beginning)
+            Surface(
+                onClick = { model.draft = if (words.endsWith("?") || words.endsWith("？")) words else "$words " },
+                shape = RoundedCornerShape(16.dp),
+                color = scheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+            ) {
+                Text(
+                    words,
+                    maxLines = 1,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+}
 
 @Composable
 fun ChatScreen(model: AppModel, onSessions: () -> Unit, onSettings: () -> Unit) {
@@ -208,7 +270,37 @@ private fun ChatBody(model: AppModel, onSessions: () -> Unit, onSettings: () -> 
     // The chat fills the whole screen. The title, the buttons and the message field float above it,
     // and the text fades out as it slides under them.
     Box(Modifier.fillMaxSize().background(background).imePadding()) {
+        // The newest message of the user can be changed, and the answer to it written again.
+        val redoKey = model.redoable?.key
+        val redoAnswer = if (redoKey != null) (model.items.lastOrNull() as? AssistantItem)?.key else null
+        LazyColumn(
+            state = list,
+            modifier = Modifier.fillMaxSize().nestedScroll(reader),
+            contentPadding = PaddingValues(
+                start = 12.dp, end = 12.dp,
+                top = with(density) { topPx.toDp() }, bottom = with(density) { bottomPx.toDp() },
+            ),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(model.items, key = { it.key }) { item ->
+                ItemView(item, model, edit = item.key == redoKey, again = item.key == redoAnswer, onZoom = { zoomed = it })
+            }
+            item(key = "footer") { Footer(model) }
+        }
+        // An empty chat says what it is for and offers a few beginnings. Drawn after the list, which
+        // fills the screen and would otherwise take the taps meant for them.
         if (model.items.isEmpty() && !model.loading) {
+         // They stay in the room between the title and the message field. With the keyboard open on
+         // a short screen that room is small: then they scroll instead of sliding under the title.
+         Box(
+             Modifier.fillMaxSize().padding(top = with(density) { topPx.toDp() }, bottom = with(density) { bottomPx.toDp() }),
+             contentAlignment = Alignment.Center,
+         ) {
+          Column(
+              Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 32.dp, vertical = 8.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(16.dp),
+          ) {
             Text(
                 if (!link.online) tr("Waiting for the connection to %s.", model.pairing.pc.ifEmpty { tr("the PC") })
                 else if (model.temporary && model.chatKind == ChatKind.Raw) tr("Temporary chat with the model alone. Nothing of it is kept on the phone or on the PC.")
@@ -220,20 +312,10 @@ private fun ChatBody(model: AppModel, onSessions: () -> Unit, onSettings: () -> 
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.align(Alignment.Center).padding(32.dp),
             )
-        }
-        LazyColumn(
-            state = list,
-            modifier = Modifier.fillMaxSize().nestedScroll(reader),
-            contentPadding = PaddingValues(
-                start = 12.dp, end = 12.dp,
-                top = with(density) { topPx.toDp() }, bottom = with(density) { bottomPx.toDp() },
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            items(model.items, key = { it.key }) { item -> ItemView(item, model, onZoom = { zoomed = it }) }
-            item(key = "footer") { Footer(model) }
+            if (link.online && model.starters && !model.talkOn && !model.busy && !model.recording) Starters(model)
+          }
+         }
         }
         if (model.loading) CircularProgressIndicator(Modifier.align(Alignment.Center))
 
@@ -250,7 +332,7 @@ private fun ChatBody(model: AppModel, onSessions: () -> Unit, onSettings: () -> 
                     if (picking) ModelPicker(model) { picking = false }
                     Column(
                         Modifier.shadow(3.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
-                            .clickable(enabled = model.chatKind != ChatKind.Raw, onClickLabel = tr("Choose the model")) {
+                            .clickable(onClickLabel = tr("Choose the model")) {
                                 picking = true
                                 model.loadModels(force = true)
                             }
@@ -369,13 +451,25 @@ private fun place(m: ModelChoice): String = when (m.local) {
 /** The model of the chat, under its title. The small arrow says that another can still be picked. */
 @Composable
 private fun ModelLine(m: ModelChoice, open: Boolean) {
-    Text(
-        m.model + place(m) + if (open) "  ▾" else "",
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        color = if (m.local == false) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.labelSmall,
-    )
+    val color = if (m.local == false) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
+    // A long name is cut short, never the word on where the model runs: with large text there is little room.
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            m.model,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = color,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Text(
+            place(m) + if (open) "  ▾" else "",
+            maxLines = 1,
+            softWrap = false,
+            color = color,
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
 }
 
 /** The models Hermes offers. One is picked for a new chat; a chat that has begun only names its own. */
@@ -389,7 +483,16 @@ private fun ModelPicker(model: AppModel, onClose: () -> Unit) {
         title = { Text(tr("Model")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (!model.modelOpen) {
+                ModelStatusBlock(model)
+                if (model.chatKind == ChatKind.Raw) {
+                    Text(tr("This chat goes straight to the model on your PC, past Hermes."))
+                    Text(
+                        tr("It uses the model you picked for new chats, when that one runs on your PC. Otherwise the PC takes a model of its own."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                } else if (!model.modelOpen) {
                     Text(
                         if (shown != null) tr("This chat runs on %s. A chat keeps the model it began with. To use another model, start a new chat.", shown.model + place(shown))
                         else tr("A chat keeps the model it began with. To use another model, start a new chat."),
@@ -439,6 +542,54 @@ private fun ModelPicker(model: AppModel, onClose: () -> Unit) {
         },
         confirmButton = { TextButton(onClick = onClose) { Text(tr("Close")) } },
     )
+}
+
+/** Memory in gigabytes, from MiB: 10.5 */
+private fun gigabytes(mb: Int): String = String.format(Lang.locale, "%.1f", mb / 1024.0)
+
+/**
+ * How the model on the PC is doing: in memory or put away, answering somebody or idle, and how
+ * full the graphics card is. Asked every few seconds while it is on screen. Nothing is sent to
+ * the model for it. A chat on a cloud model, and a PC program too old to tell, show nothing.
+ */
+@Composable
+private fun ModelStatusBlock(model: AppModel) {
+    LaunchedEffect(Unit) {
+        while (true) {
+            model.loadModelStatus()
+            kotlinx.coroutines.delay(3000)
+        }
+    }
+    val st = model.modelStatus ?: return
+    val scheme = MaterialTheme.colorScheme
+    Surface(color = scheme.surfaceContainerHigh, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(tr("On the PC now"), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+            if (st.model.isNotEmpty()) Text(st.model, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val state = when (st.state) {
+                "loaded" -> tr("In memory, ready to answer")
+                "asleep" -> tr("Put away to free memory. The next answer waits until it is loaded again.")
+                "loading" -> tr("Being loaded into memory")
+                "off" -> tr("The model server does not answer")
+                else -> ""
+            }
+            if (state.isNotEmpty()) Text(state, style = MaterialTheme.typography.bodySmall)
+            val work = when {
+                st.running > 0 && st.waiting > 0 -> tr("Answering a request now, %d more waiting", st.waiting)
+                st.running > 0 -> tr("Answering a request now")
+                st.running == 0 && st.state == "loaded" -> tr("Idle")
+                else -> ""
+            }
+            if (work.isNotEmpty()) Text(work, style = MaterialTheme.typography.bodySmall)
+            for (card in st.gpus) {
+                Text(
+                    tr("Graphics memory: %s of %s GB in use", gigabytes(card.usedMb), gigabytes(card.totalMb)) + if (st.gpus.size > 1) " · " + card.name else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -559,10 +710,10 @@ private fun Footer(model: AppModel) {
 }
 
 @Composable
-private fun ItemView(item: Item, model: AppModel, onZoom: (File) -> Unit) {
+private fun ItemView(item: Item, model: AppModel, edit: Boolean, again: Boolean, onZoom: (File) -> Unit) {
     when (item) {
-        is UserItem -> UserBubble(item, model.showTimes, onZoom)
-        is AssistantItem -> AssistantBlock(item, model, onZoom)
+        is UserItem -> UserBubble(item, model.showTimes, onZoom, if (edit) ({ changed -> model.redo(changed) }) else null)
+        is AssistantItem -> AssistantBlock(item, model, again, onZoom)
         is ToolItem -> ToolRow(item, model.showTimes)
         is ApprovalItem -> ApprovalCard(item, model)
         is QuestionItem -> QuestionCard(item, model)
@@ -589,7 +740,32 @@ private fun Picture(file: File, modifier: Modifier, onClick: (() -> Unit)? = nul
 }
 
 @Composable
-private fun UserBubble(item: UserItem, showTimes: Boolean, onZoom: (File) -> Unit) {
+private fun UserBubble(item: UserItem, showTimes: Boolean, onZoom: (File) -> Unit, onChange: ((String) -> Unit)? = null) {
+    var changing by remember(item.key) { mutableStateOf(false) }
+    if (changing && onChange != null) {
+        var words by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(item.text, androidx.compose.ui.text.TextRange(item.text.length))) }
+        AlertDialog(
+            onDismissRequest = { changing = false },
+            title = { Text(tr("Change the message")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = words, onValueChange = { words = it }, maxLines = 8, modifier = Modifier.fillMaxWidth())
+                    Text(
+                        tr("The answer to it is taken out of the chat, and the changed message is asked anew."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = words.text.isNotBlank(), onClick = {
+                    changing = false
+                    onChange(words.text)
+                }) { Text(tr("Ask again")) }
+            },
+            dismissButton = { TextButton(onClick = { changing = false }) { Text(tr("Cancel")) } },
+        )
+    }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         Column(Modifier.widthIn(max = 320.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for (f in item.images) Picture(f, Modifier.width(220.dp)) { onZoom(f) }
@@ -607,7 +783,12 @@ private fun UserBubble(item: UserItem, showTimes: Boolean, onZoom: (File) -> Uni
                 }
             }
             val sent = if (showTimes && item.at > 0) clock(item.at) else ""
-            if (item.voice || sent.isNotEmpty()) TimeNote(listOf(if (item.voice) tr("spoken") else "", sent).filter { it.isNotEmpty() }.joinToString("  ·  "))
+            if (item.voice || sent.isNotEmpty() || onChange != null) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (item.voice || sent.isNotEmpty()) TimeNote(listOf(if (item.voice) tr("spoken") else "", sent).filter { it.isNotEmpty() }.joinToString("  ·  "))
+                    if (onChange != null) SmallAction(rememberVectorPainter(Icons.Filled.Edit), tr("Change this message and ask again")) { changing = true }
+                }
+            }
         }
     }
 }
@@ -717,7 +898,7 @@ private fun PageView(file: File, modifier: Modifier, onHeight: (Int) -> Unit = {
 }
 
 @Composable
-private fun AssistantBlock(item: AssistantItem, model: AppModel, onZoom: (File) -> Unit) {
+private fun AssistantBlock(item: AssistantItem, model: AppModel, again: Boolean, onZoom: (File) -> Unit) {
     val shown = remember(item.text) { withoutMediaLines(item.text) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (item.thinking.isNotBlank()) Thinking(item, shown.isBlank())
@@ -772,15 +953,13 @@ private fun AssistantBlock(item: AssistantItem, model: AppModel, onZoom: (File) 
         }
         if (!item.streaming && shown.isNotBlank()) {
             val speaking = model.speakingKey == item.key
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { model.speak(item) }, modifier = Modifier.size(26.dp)) {
-                    Icon(
-                        painterResource(if (speaking) R.drawable.ic_stop else R.drawable.ic_volume),
-                        if (speaking) tr("Stop reading") else tr("Read aloud"),
-                        modifier = Modifier.size(15.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                SmallAction(
+                    painterResource(if (speaking) R.drawable.ic_stop else R.drawable.ic_volume),
+                    if (speaking) tr("Stop reading") else tr("Read aloud"),
+                ) { model.speak(item) }
+                SmallAction(painterResource(R.drawable.ic_copy), tr("Copy the answer")) { copyOut(context, shown) }
+                if (again) SmallAction(rememberVectorPainter(Icons.Filled.Refresh), tr("Answer again")) { model.redo() }
                 if (model.showTimes && item.at > 0) {
                     TimeNote(
                         "  " + clock(item.at) + (item.took?.let { "  ·  " + tr("after %s", span(it)) } ?: "") +
@@ -947,7 +1126,39 @@ private fun TalkPanel(model: AppModel) {
 private fun InputBar(model: AppModel, online: Boolean, onSent: () -> Unit) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
-    var text by rememberSaveable { mutableStateOf("") }
+    var field by rememberSaveable(stateSaver = androidx.compose.ui.text.input.TextFieldValue.Saver) {
+        mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(""))
+    }
+    val text = field.text
+
+    /** Puts words into the field, with the cursor after them. */
+    fun put(words: String) {
+        field = androidx.compose.ui.text.input.TextFieldValue(words, androidx.compose.ui.text.TextRange(words.length))
+    }
+    // Words handed over from elsewhere: a beginning that was tapped, or text another app shared.
+    // A beginning that waits to be completed also puts the cursor into the field and opens the keyboard.
+    val fieldFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(model.draft) {
+        model.draft?.let {
+            // A beginning goes in front of what is in the field already, such as a link another app
+            // shared, unless that is only another beginning.
+            val kept = text.trim()
+            val beginning = it.endsWith(" ") && kept.isNotEmpty() && (STARTERS + STARTER_WEB).none { s -> tr(s) == kept }
+            put(if (beginning) it + kept else it)
+            model.draft = null
+            if (it.endsWith(" ")) {
+                runCatching { fieldFocus.requestFocus() }
+                keyboard?.show()
+            }
+        }
+    }
+    // The buttons sit level with the last line of the field, whatever the sizes of the text and of the buttons.
+    val scale = ThemeState.controlScale
+    val fieldPad = 8.dp * scale
+    val lift = with(LocalDensity.current) {
+        ((MaterialTheme.typography.bodyLarge.lineHeight.toDp() + fieldPad * 2 - BUTTON * scale) / 2).coerceAtLeast(0.dp)
+    }
     var menu by remember { mutableStateOf(false) }
     var levels by remember { mutableStateOf(false) }
     var cameraFile by remember { mutableStateOf<File?>(null) }
@@ -1026,7 +1237,7 @@ private fun InputBar(model: AppModel, online: Boolean, onSent: () -> Unit) {
             ) {
                 for (suggestion in model.suggestions) {
                     Surface(
-                        onClick = { text = suggestion },
+                        onClick = { put(suggestion) },
                         shape = RoundedCornerShape(16.dp),
                         color = scheme.surfaceContainerHighest.copy(alpha = 0.94f),
                         shadowElevation = 2.dp,
@@ -1045,7 +1256,7 @@ private fun InputBar(model: AppModel, online: Boolean, onSent: () -> Unit) {
         }
         // The buttons sit on the last line of the field, so they stay in place while the text grows upward.
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            Box(Modifier.padding(bottom = 4.dp)) {
+            Box(Modifier.padding(bottom = lift)) {
                 FloatButton(rememberVectorPainter(Icons.Filled.Add), tr("Add a picture or a file"), enabled = !model.recording) { menu = true }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(
@@ -1083,28 +1294,31 @@ private fun InputBar(model: AppModel, online: Boolean, onSent: () -> Unit) {
                 modifier = Modifier.weight(1f),
             ) {
                 BasicTextField(
-                    value = text,
-                    onValueChange = { text = it },
+                    value = field,
+                    onValueChange = { field = it },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
                     cursorBrush = SolidColor(scheme.primary),
                     maxLines = 5,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
-                    decorationBox = { field ->
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = fieldPad)
+                        .focusRequester(fieldFocus),
+                    decorationBox = { inner ->
                         Box {
                             if (text.isEmpty()) {
                                 Text(
                                     if (question) tr("Your answer") else if (online) tr(if (model.chatKind == ChatKind.Raw) "Message the model" else "Message Hermes") else tr("Waiting for the PC"),
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            field()
+                            inner()
                         }
                     },
                 )
             }
 
-            Box(Modifier.padding(bottom = 4.dp)) {
+            Box(Modifier.padding(bottom = lift)) {
                 val name = tr(AppModel.LEVELS.firstOrNull { it.first == model.thinking }?.second ?: tr("Hermes setting"))
                 FloatButton(
                     painterResource(if (model.thinking in setOf("low", "medium", "high")) R.drawable.ic_bulb else R.drawable.ic_bulb_outline),
@@ -1138,7 +1352,7 @@ private fun InputBar(model: AppModel, online: Boolean, onSent: () -> Unit) {
             }
 
             val hasContent = text.isNotBlank() || model.pendingImages.isNotEmpty() || model.pendingFiles.isNotEmpty()
-            Box(Modifier.padding(bottom = 4.dp)) {
+            Box(Modifier.padding(bottom = lift)) {
                 when {
                     model.recording -> FloatButton(painterResource(R.drawable.ic_stop), tr("Send the recording"), filled = true) {
                         model.stopRecording(send = true)
@@ -1153,7 +1367,7 @@ private fun InputBar(model: AppModel, online: Boolean, onSent: () -> Unit) {
                         }
                         if (model.maySend()) {
                             model.send(text)
-                            text = ""
+                            put("")
                             onSent()
                         }
                     }

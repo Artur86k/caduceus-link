@@ -22,7 +22,7 @@ import (
 )
 
 // Version of the link code inside the app.
-const Version = "0.1.9"
+const Version = "0.1.10"
 
 // maxQueued bounds the events waiting for the app. If the app stops reading, the oldest are dropped.
 const maxQueued = 50000
@@ -317,7 +317,7 @@ func (b *Bridge) Handle(req []byte) []byte {
 		c.SetPhoneVoices(strings.Split(r.Text, ","))
 		return ok(map[string]string{"languages": r.Text})
 	case "raw_chat":
-		c.RawChat(r.SessionID, r.Code, r.Text, r.Params)
+		c.RawChat(r.SessionID, r.Code, r.Text, r.Name, r.Params)
 		return ok(map[string]bool{"asked": true})
 	case "raw_stop":
 		c.RawStop(r.SessionID)

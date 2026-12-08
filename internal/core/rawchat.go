@@ -28,7 +28,8 @@ const rawChatPath = "/caduceus/model/chat"
 // session is the app's own name for the chat and run names this one answer; both come back in
 // every event. A chat has one answer at a time: asking again stops the one that is running.
 // effort says how hard the model is to think ("none", "low", "medium", "high"); "" leaves it to the model.
-func (c *Core) RawChat(session, run, effort string, messages json.RawMessage) {
+// model is the model picked in the app, or "": the PC takes it when it runs there, and chooses itself otherwise.
+func (c *Core) RawChat(session, run, effort, model string, messages json.RawMessage) {
 	ctx, cancel := context.WithCancel(context.Background())
 	c.mu.Lock()
 	if c.raw == nil {
@@ -48,7 +49,7 @@ func (c *Core) RawChat(session, run, effort string, messages json.RawMessage) {
 	go func() {
 		defer cancel()
 		event("message.start", map[string]any{})
-		text, tokens, err := c.rawStream(ctx, effort, messages, func(kind, piece string) { event(kind, map[string]any{"text": piece}) })
+		text, tokens, err := c.rawStream(ctx, effort, model, messages, func(kind, piece string) { event(kind, map[string]any{"text": piece}) })
 		stopped := ctx.Err() != nil
 		payload := map[string]any{"text": text, "interrupted": stopped}
 		if tokens > 0 {
@@ -75,8 +76,11 @@ func (c *Core) RawStop(session string) {
 // rawStream does one request and calls piece for every bit of the answer as it arrives:
 // "message.delta" for the answer itself, "reasoning.delta" for the model's thinking.
 // It returns the answer and the number of tokens the model server says it wrote, 0 when it does not say.
-func (c *Core) rawStream(ctx context.Context, effort string, messages json.RawMessage, piece func(kind, text string)) (string, int, error) {
+func (c *Core) rawStream(ctx context.Context, effort, model string, messages json.RawMessage, piece func(kind, text string)) (string, int, error) {
 	ask := map[string]any{"messages": messages}
+	if model != "" {
+		ask["model"] = model
+	}
 	if effort != "" {
 		ask["reasoning_effort"] = effort
 	}

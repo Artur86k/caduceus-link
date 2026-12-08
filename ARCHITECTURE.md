@@ -4,7 +4,7 @@ Caduceus Link lets you talk to an AI agent that runs on your own computer from y
 
 This document describes every layer, from the language model on the PC to the app on the phone, and how they fit together. It is written for people who want to run, review or change the software.
 
-Version described: 0.1.9.
+Version described: 0.1.10.
 
 ---
 
@@ -274,10 +274,11 @@ The native boundary is five functions that carry bytes: `call`, `nextEvent`, `ne
 
 | File | Responsibility |
 |---|---|
-| `MainActivity.kt` | Entry point, navigation between the screens |
+| `MainActivity.kt` | Entry point, navigation between the screens, and what comes from outside: a tapped notification, something another app shares, the tile and the shortcuts |
 | `AppModel.kt` | All state and rules: chats, sending, streaming answers, conversation mode, interruptions, settings |
 | `ChatScreen.kt` | The chat: messages, tool activity, approvals, questions, input bar, conversation panel |
-| `OtherScreens.kt` | List of earlier chats, Settings |
+| `OtherScreens.kt` | List of earlier chats with its search, pins and files; Settings, divided into parts, with a search over all of them |
+| `Outside.kt` | The tile "Talk to Hermes" in the phone's quick settings. It only opens the app, which then starts the conversation on screen |
 | `PairScreen.kt`, `Scanner.kt` | Pairing by QR code (Camera2 and ZXing) or by pasted code |
 | `Voice.kt` | Microphone, player, MP3 decoding, the phone's built-in voice, the filter that removes markup from spoken text |
 | `Background.kt` | Notifications while Hermes works on something |
@@ -422,7 +423,8 @@ When a long task fills the model's memory, Hermes replaces the earlier part of t
 |---|---|---|
 | Pairing, keys | Phone and PC, each its own | Never leave the device. A phone has one key for each PC it is paired with |
 | The paired PCs and which is in use | Phone | See 3.6 |
-| Language of the app, theme, colour | Phone | |
+| Language of the app, theme, colour, size of the text, size of the buttons and the message field | Phone | The text size multiplies the one set in the phone |
+| Pinned chats | Phone, for each PC apart | Hermes knows nothing of them |
 | Hands-free, interrupt by voice, pause length, phone's own voice, notifications | Phone | |
 | Thinking level | The chat, in Hermes | Per chat |
 | Model of a chat | The chat, in Hermes | Per chat, fixed once the chat has begun. The pick for new chats is kept on the phone, for each PC apart |
@@ -445,10 +447,13 @@ Caduceus Link Desktop is the PC agent with a control window:
 - On Windows the window is the program's own (`ownwindow_windows.go`). The page is drawn by WebView2, reached through `go-webview2`, inside a plain Win32 window. That window lives in a second process, the same program started with `--window`, which reads the page's address and key from the settings folder instead of the command line. The process that serves the phones never draws: a fault in the window cannot stop it, and when the window is closed the process ends and nothing of the browser part stays in memory. The browser part runs with `--disable-gpu`, because a PC that runs a language model needs all its video memory. Reload, developer tools and the other browser keys are switched off. A window that fails within its first 20 seconds, and a PC without WebView2, get the page in a browser window, as on Linux. The window's place and size are remembered in `window-place.json`.
 - It lives in the system tray and can start with Windows.
 - On Linux the same is done with what a desktop installation has. A menu entry (from the package, or written for the user when the program runs unpacked) and the window class `caduceus-link-desktop` give the window its own icon in the dock, although a Chromium-type browser draws it. The icon in the top bar is a StatusNotifierItem with a two-line menu, served over D-Bus by a small Python helper kept inside the program. Starting at login is a file in `~/.config/autostart`. Messages and the file dialog are `zenity`. Each of these is left out quietly where its tool is missing.
-- It lets a phone talk to the model alone. For a chat of the kind "model only" the app sends the whole conversation to `POST /caduceus/model/chat`. The agent answers this itself: it finds the model server in Hermes's settings and, only if that server is on the same PC, passes the conversation on and streams the answer back. When the model Hermes uses by default is a cloud one, the agent takes the first model server on the same PC that Hermes has in its settings and that answers; a cloud model is never used for such a chat. Hermes never sees such a chat, and it is kept on the phone only.
+- It lets a phone talk to the model alone. For a chat of the kind "model only" the app sends the whole conversation to `POST /caduceus/model/chat`. The agent answers this itself: it finds the model server in Hermes's settings and, only if that server is on the same PC, passes the conversation on and streams the answer back. The app names the model picked in it for new chats, and the agent takes that one when Hermes has it in its settings as a model on the same PC; a pick that is not on the PC is not obeyed. Without such a pick, and when the model Hermes uses by default is a cloud one, the agent takes the first model server on the same PC that Hermes has in its settings and that answers. A cloud model is never used for such a chat. Hermes never sees such a chat, and it is kept on the phone only.
 - It wakes the language model early. When the app is opened on a phone, it sends `POST /caduceus/wake`, which the agent answers itself and never passes to Hermes. The agent reads from Hermes's settings which model server Hermes uses and, only if that server is on the same PC, asks it for a single word, which makes it load the model. The app also says which model the chat on screen needs: the one picked in the app, or the model alone. That model is woken when it is on the same PC, also when the model Hermes uses by default is a cloud one. The phone is told how long that took; while it is still loading, the app shows this and says it aloud.
 
 - It suggests what to send next. When an answer is complete and the user has turned this on, the app sends the user's last message and the answer to `POST /caduceus/model/suggest`. The agent answers this itself, in `suggest.go`: it asks the model that wrote the answer for a few short messages the user might send next, with thinking switched off, and returns them as a list. Hermes never sees the request, so nothing is added to the chat. Only a model on the same PC is asked: when the chat runs on a cloud model the list comes back empty, nothing is sent anywhere, and no local model is loaded in its place. The request ends when the phone hangs up, which it does the moment the user sends a message, so the model is free for it at once. A model server that keeps one prompt in memory reads the chat's prompt again on the next turn; one that parks conversations does not.
+- It tells the phone how the model is doing. While the model dialog is open in the app, the app sends `POST /caduceus/model/status` every few seconds. The agent answers this itself, in `about.go`: only if the chat's model server is on the same PC, it reads what the server says about itself (`/v1/models`, and where they exist Strata's `/api/serving` and `/api/native`, Ollama's `/api/ps` or llama.cpp's `/slots`) and asks `nvidia-smi` for the memory of the graphics cards. These are questions about the server's state. Nothing is sent to the model, so the conversation the user is in is not disturbed.
+- It tells the phone its version, with `POST /caduceus/about`. The app compares it with its own and says so when the PC program is older. A Desktop from before 0.1.10 does not know this request, and the app takes that as "older" too.
+- It checks for a newer version when the user presses the button for it (`update.go`). It asks GitHub for the newest release, only then, and can open the release page in the default browser. It downloads nothing by itself.
 
 The same agent can be run without a window with `caduceus agent run`.
 

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="talk_to_hermes">Hablar con Hermes</string>
+    <string name="new_chat">Chat nuevo</string>
+</resources>

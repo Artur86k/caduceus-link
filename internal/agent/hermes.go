@@ -363,6 +363,14 @@ func (p *hermesProxy) handle(w http.ResponseWriter, r *http.Request) {
 		p.handleSuggest(w, r) // messages the user might send next: Hermes is not asked either
 		return
 	}
+	if r.URL.Path == AboutPath {
+		p.handleAbout(w, r) // which version of the PC program this is
+		return
+	}
+	if r.URL.Path == ModelStatusPath {
+		p.handleModelStatus(w, r) // how the model on this PC is doing: only its server's state is read
+		return
+	}
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == ForgetPath:
 		p.handleForget(w, r)

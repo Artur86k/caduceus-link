@@ -48,12 +48,13 @@ type wakeWant struct {
 }
 
 type waker struct {
-	mu         sync.Mutex
-	running    chan struct{} // closed when the wake in flight has ended
-	runningFor wakeWant
-	last       wakeAnswer
-	lastFor    wakeWant
-	lastAt     time.Time
+	mu           sync.Mutex
+	running      chan struct{} // closed when the wake in flight has ended
+	runningFor   wakeWant
+	runningSince time.Time
+	last         wakeAnswer
+	lastFor      wakeWant
+	lastAt       time.Time
 }
 
 // wakeTarget picks the model server to wake. ok is false when nothing on this PC is to be woken.
@@ -70,7 +71,7 @@ func wakeTarget(ctx context.Context, rt http.RoundTripper, config []byte, want w
 		return base, model, true
 	}
 	if want.Direct {
-		if b, m, _, err := directModel(ctx, rt, config); err == nil {
+		if b, m, _, err := directModel(ctx, rt, config, want.Model); err == nil {
 			return b, m, true
 		}
 	}
@@ -193,7 +194,7 @@ func (p *hermesProxy) wake(ctx context.Context, want wakeWant) wakeAnswer {
 		}
 		if w.running == nil {
 			done := make(chan struct{})
-			w.running, w.runningFor = done, want
+			w.running, w.runningFor, w.runningSince = done, want, time.Now()
 			go func() {
 				a := p.wakeOnce(want)
 				w.mu.Lock()

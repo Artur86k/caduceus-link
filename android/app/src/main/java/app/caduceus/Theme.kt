@@ -45,12 +45,37 @@ object ThemeState {
 
     val deviceColorsAvailable get() = Build.VERSION.SDK_INT >= 31
 
+    /** How large the text is, as a share of the size set in the phone. */
+    var textScale by mutableStateOf(1f)
+        private set
+
+    /** How large the buttons and the message field of the chat are, as a share of their smallest size. */
+    var controlScale by mutableStateOf(1f)
+        private set
+
+    val TEXT_SIZES = listOf(0.85f, 1f, 1.15f, 1.3f, 1.5f)
+
+    /** The sizes of the buttons and the words they are offered under. */
+    val CONTROL_SIZES = listOf(1f to "Compact", 1.2f to "Regular", 1.4f to "Large")
+
+    fun chooseTextScale(context: Context, value: Float) {
+        textScale = value
+        prefs(context).edit().putFloat("text_scale", value).apply()
+    }
+
+    fun chooseControlScale(context: Context, value: Float) {
+        controlScale = value
+        prefs(context).edit().putFloat("control_scale", value).apply()
+    }
+
     private fun prefs(context: Context) = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     fun load(context: Context) {
         mode = prefs(context).getString("theme_mode", "system") ?: "system"
         color = prefs(context).getString("theme_color", if (deviceColorsAvailable) "device" else "teal") ?: "teal"
         if (color == "device" && !deviceColorsAvailable) color = "teal"
+        textScale = prefs(context).getFloat("text_scale", 1f).coerceIn(0.7f, 2f)
+        controlScale = prefs(context).getFloat("control_scale", 1f).coerceIn(1f, 1.6f)
     }
 
     fun chooseMode(context: Context, value: String) {
@@ -114,5 +139,10 @@ fun CaduceusTheme(content: @Composable () -> Unit) {
             bars.isAppearanceLightNavigationBars = !dark
         }
     }
-    MaterialTheme(colorScheme = scheme, content = content)
+    // The text size chosen in the app is laid over the one set in the phone.
+    val phone = androidx.compose.ui.platform.LocalDensity.current
+    val density = androidx.compose.ui.unit.Density(phone.density, phone.fontScale * ThemeState.textScale)
+    MaterialTheme(colorScheme = scheme) {
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides density, content = content)
+    }
 }

@@ -193,6 +193,14 @@ object Link {
     }
 
     /** Downloads a file from the PC into [dest]. Returns the content type. */
+    /**
+     * Sends a small request to a path on the PC and returns the answer. The paths under
+     * /caduceus/ are answered by the PC program itself. A program too old to know a path hands
+     * it on to Hermes, which refuses it: that comes back as a LinkException with the refusal's number.
+     */
+    suspend fun post(path: String, body: JSONObject): JSONObject =
+        ask(JSONObject().put("op", "post").put("path", path).put("body", body)) as? JSONObject ?: JSONObject()
+
     suspend fun getFile(path: String, dest: File): String {
         val j = ask(JSONObject().put("op", "get_file").put("path", path).put("dest", dest.absolutePath)) as JSONObject
         return j.str("content_type")
@@ -257,8 +265,8 @@ object Link {
     }
 
     /** Sends a whole conversation to the model alone. The answer comes as the same events as an answer of Hermes. */
-    fun rawChat(session: String, run: String, effort: String, messages: JSONArray) =
-        lane(JSONObject().put("op", "raw_chat").put("session_id", session).put("code", run).put("text", effort).put("params", messages))
+    fun rawChat(session: String, run: String, effort: String, model: String, messages: JSONArray) =
+        lane(JSONObject().put("op", "raw_chat").put("session_id", session).put("code", run).put("text", effort).put("name", model).put("params", messages))
 
     fun rawStop(session: String) = lane(JSONObject().put("op", "raw_stop").put("session_id", session))
 

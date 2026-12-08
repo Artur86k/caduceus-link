@@ -321,17 +321,28 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private var thinkingBefore = -1L // the total before the call that is running; -1 when not known
     private var thoughtsCame = false // the call that is running sent its thinking along
 
+    private var lastPieceAt = 0L // when the newest piece of the call that is running came in
+
+    /** Called for every piece the model writes. */
     private fun writingStarts() {
-        if (!timed || writeFrom != 0L) return
+        if (!timed) return
+        val now = SystemClock.elapsedRealtime()
+        lastPieceAt = now
+        if (writeFrom != 0L) return
         if (tokensBefore < 0) { // the first piece after a tool: Hermes has just told the counts
             tokensBefore = turnTokens
             thinkingBefore = thinkingSeen
         }
-        writeFrom = SystemClock.elapsedRealtime()
+        writeFrom = now
     }
 
+    /**
+     * The model has stopped writing. The time counts up to its last piece: the end of the turn
+     * is told a moment later, and for a short answer that moment made the speed look a quarter
+     * lower than it was.
+     */
     private fun writingStops() {
-        if (writeFrom != 0L) writeMs += SystemClock.elapsedRealtime() - writeFrom
+        if (writeFrom != 0L) writeMs += (if (lastPieceAt > writeFrom) lastPieceAt else SystemClock.elapsedRealtime()) - writeFrom
         writeFrom = 0L
     }
     private var askedAt = 0L // when the last spoken question was sent
@@ -487,8 +498,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         // The PC is told which model that is. Otherwise it wakes the one Hermes uses by default,
         // and a cloud one needs no waking.
         val direct = chatKind == ChatKind.Raw
-        val name = if (shown?.local == true) shown.model else ""
-        val target = if (direct) "\u0000direct" else name
+        val name = if (direct) directPick else if (shown?.local == true) shown.model else ""
+        val target = if (direct) "\u0000direct$name" else name
         if (wakeAsked != 0L && now - wakeAsked < 45_000 && target == wakeFor) return
         wakeAsked = now
         wakeFor = target
@@ -564,7 +575,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         suggestRun = run
         Link.suggest(
             run,
-            JSONObject().put("model", if (direct) "" else shown?.model.orEmpty()).put("direct", direct)
+            JSONObject().put("model", if (direct) directPick else shown?.model.orEmpty()).put("direct", direct)
                 .put("user", asked.text.take(3000))
                 // The PC passes on the beginning and the end of a long answer. The middle is not sent at all.
                 .put("answer", if (said.length > 8000) said.take(2500) + "\n" + said.takeLast(5000) else said)
@@ -594,6 +605,338 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 if (Updates.newer(found.version, BuildInfo.VERSION)) UpdateState.Newer(found) else UpdateState.Newest
             } catch (e: Exception) {
                 UpdateState.Failed(e.message ?: e.javaClass.simpleName)
+            }
+        }
+    }
+
+    // ---- words handed to the message field ----
+
+    /**
+     * Words that are to appear in the message field: a beginning that was tapped in a new chat,
+     * or text another app shared. The chat screen takes them and empties this.
+     */
+    var draft by mutableStateOf<String?>(null)
+
+    /** A new chat offers a few beginnings of messages to tap. */
+    var starters by mutableStateOf(prefs.getBoolean("starters", true))
+        private set
+
+    fun changeStarters(on: Boolean) {
+        starters = on
+        prefs.edit().putBoolean("starters", on).apply()
+    }
+
+    /** Counts the new chats begun, so that each can offer other beginnings. */
+    var newChats by mutableStateOf(0)
+        private set
+
+    /**
+     * Takes what another app shared. Text goes into the message field of a new chat, pictures and
+     * files wait next to it. Nothing is sent until the user sends it.
+     */
+    fun takeShared(text: String, files: List<Uri>) {
+        if (!pairing.paired) {
+            android.widget.Toast.makeText(ctx, tr("Pair this phone with a PC first."), android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        if (text.isBlank() && files.isEmpty()) return
+        endTalk()
+        // A chat that has begun is left alone, and a chat with the model alone takes no files.
+        if (busy || items.isNotEmpty() || sessionId != null || (files.isNotEmpty() && chatKind == ChatKind.Raw)) newChat()
+        chatRequests++
+        if (text.isNotBlank()) draft = text.trim().take(20_000)
+        files.take(6).forEach { addFile(it) }
+    }
+
+    /** Shows a new chat, as the shortcut on the app's icon asks for. A chat that is still empty stays. */
+    fun newChatFromOutside() {
+        if (!pairing.paired) return
+        endTalk()
+        chatRequests++
+        if (busy || items.isNotEmpty() || (sessionId != null && sessionId != warmedSession)) newChat()
+    }
+
+    /**
+     * Starts a hands-free conversation in a new chat. The tile in the phone's quick settings and
+     * the shortcut on the app's icon ask for this.
+     */
+    fun talkFromOutside() {
+        if (!pairing.paired || talkOn) return
+        chatRequests++
+        viewModelScope.launch {
+            for (n in 0 until 60) { // right after a start the link needs a moment
+                if (Link.state.value.online) break
+                kotlinx.coroutines.delay(250)
+            }
+            if (!Link.state.value.online) {
+                message = tr("Waiting for the connection to %s.", pairing.pc.ifEmpty { tr("the PC") })
+                return@launch
+            }
+            if (talkOn) return@launch
+            if (busy || items.isNotEmpty() || (sessionId != null && sessionId != warmedSession)) newChat()
+            startTalk()
+        }
+    }
+
+    // ---- chats kept at the top of the list ----
+
+    /** The chats pinned to the top of the list of earlier chats, for the PC in use. The phone alone knows them. */
+    var pinned by mutableStateOf(readPins())
+        private set
+
+    private fun readPins(): Set<String> = prefs.getStringSet(own("pinned"), emptySet())?.toSet() ?: emptySet()
+
+    fun togglePin(id: String) {
+        pinned = if (id in pinned) pinned - id else pinned + id
+        prefs.edit().putStringSet(own("pinned"), pinned).apply()
+        sessions = ordered(sessions)
+    }
+
+    /** Pinned chats first, and within each group the chat used last. */
+    private fun ordered(rows: List<SessionRow>) =
+        rows.sortedWith(compareByDescending<SessionRow> { it.id in pinned }.thenByDescending { it.lastActive })
+
+    // ---- finding a chat ----
+    //
+    // The list of earlier chats is searched on the phone, by the name of a chat and by its first
+    // message. A chat with the model alone is kept on the phone and is searched in full. Hermes
+    // is asked as well, for chats of that name that are too old to be in the list.
+
+    /** Whether a chat in the list has [query] in its name or in its first message. */
+    fun chatMatches(row: SessionRow, query: String): Boolean =
+        row.title.contains(query, ignoreCase = true) || row.preview.contains(query, ignoreCase = true)
+
+    /** The chats kept on this phone that have [query] anywhere in what was said. */
+    suspend fun rawChatsWith(query: String): Set<String> = withContext(Dispatchers.IO) {
+        rawFolder().listFiles { f -> f.name.endsWith(".json") }.orEmpty().mapNotNull { f ->
+            runCatching {
+                val j = JSONObject(f.readText())
+                val list = j.optJSONArray("messages") ?: JSONArray()
+                val has = (0 until list.length()).any { list.optJSONObject(it)?.str("text").orEmpty().contains(query, ignoreCase = true) }
+                if (has) j.str("id") else null
+            }.getOrNull()
+        }.toSet()
+    }
+
+    /** Asks Hermes for the chats with [query] in their name. An old PC program or no connection gives none. */
+    suspend fun chatsNamed(query: String): List<SessionRow> {
+        val q = query.trim().take(100)
+        if (q.length < 2 || !Link.state.value.online) return emptyList()
+        val pc = pcId
+        val temp = tempChats().keys().asSequence().toSet()
+        val out = ArrayList<SessionRow>()
+        for (kind in listOf(ChatKind.Hermes, ChatKind.Clean)) {
+            val ask = JSONObject().put("scope", "stored").put("limit", 50).put("picker", true).put("query", q)
+            if (kind == ChatKind.Clean) ask.put("profile", CLEAN_PROFILE)
+            val list = runCatching { Link.call("session.list", ask, 30) }.getOrNull()?.optJSONArray("sessions") ?: continue
+            for (k in 0 until list.length()) {
+                val it = list.optJSONObject(k) ?: continue
+                out += SessionRow(
+                    id = it.str("id").ifEmpty { it.str("session_id") },
+                    title = cleanTitle(it.str("title")),
+                    preview = cleanTitle(it.str("preview")),
+                    lastActive = it.optDouble("last_active_at", it.optDouble("started_at", 0.0)),
+                    messages = it.optInt("message_count"),
+                    running = it.optBoolean("running"),
+                    kind = kind,
+                )
+            }
+        }
+        if (pc != pcId) return emptyList()
+        return out.filter { it.id.isNotEmpty() && it.id !in temp }.distinctBy { it.id }
+    }
+
+    // ---- asking again ----
+
+    /** A message is being taken back to be asked again. */
+    var redoing by mutableStateOf(false)
+        private set
+
+    /**
+     * The newest message of the user, when it can be asked again or changed: plain words, with
+     * nothing being written and nothing waiting for an answer. A message with a picture or a file
+     * cannot be asked again, because the picture is not sent a second time.
+     */
+    val redoable: UserItem?
+        get() {
+            if (busy || loading || warming || talkOn || recording || transcribing || redoing) return null
+            val k = items.indexOfLast { it is UserItem }
+            if (k < 0) return null
+            val u = items[k] as UserItem
+            if (u.text.isBlank() || u.images.isNotEmpty() || u.remote.isNotEmpty() || u.files.isNotEmpty()) return null
+            if (k > 0 && items[k - 1] is QuestionItem) return null // an answer to a question of Hermes, not a message
+            if (items.any { (it is QuestionItem && !it.answered) || (it is ApprovalItem && it.answer == null) }) return null
+            return u
+        }
+
+    /**
+     * Asks the newest message again, as it was or as [replacement]. The message and the answer to
+     * it are taken out of the chat, on the PC as well, so that the model does not read them a
+     * second time. Then the message is sent as if it were new.
+     */
+    fun redo(replacement: String? = null) {
+        val asked = redoable ?: return
+        val text = (replacement ?: asked.text).trim()
+        val sid = sessionId ?: return
+        if (text.isEmpty() || !maySend()) return
+        val epoch = chatEpoch
+        stopSpeaking()
+        dropSuggestions()
+        redoing = true
+        viewModelScope.launch {
+            val gone = chatKind == ChatKind.Raw || removeNewest(sid, asked.text, must = true)
+            redoing = false
+            if (epoch != chatEpoch || sessionId != sid) return@launch
+            if (!gone) {
+                message = tr("The message could not be taken back.")
+                return@launch
+            }
+            val k = items.indexOfFirst { it.key == asked.key }
+            if (k >= 0) items.removeRange(k, items.size)
+            send(text)
+        }
+    }
+
+    // ---- a chat as a file ----
+
+    /**
+     * Writes a chat down as a text file, with the marks of Markdown, and hands it to [done]:
+     * the chat on screen, or with [row] one of the list. Null when it could not be read.
+     */
+    fun exportChat(row: SessionRow?, done: (File?) -> Unit) {
+        viewModelScope.launch {
+            val file = runCatching {
+                val open = row == null || row.id == sessionId
+                val name = if (open) title else row!!.title.ifEmpty { row.preview }
+                val kind = if (open) chatKind else row!!.kind
+                val list: List<Item> = when {
+                    open -> items.toList()
+                    kind == ChatKind.Raw -> withContext(Dispatchers.IO) {
+                        val saved = JSONObject(File(rawFolder(), row!!.id + ".json").readText()).optJSONArray("messages") ?: JSONArray()
+                        (0 until saved.length()).mapNotNull { saved.optJSONObject(it) }.map { m ->
+                            if (m.str("role") == "user") UserItem("x", m.str("text"), at = m.optLong("at"))
+                            else AssistantItem("x", m.str("text"), at = m.optLong("at"))
+                        }
+                    }
+                    else -> {
+                        val ask = JSONObject().put("session_id", row!!.id)
+                        if (kind == ChatKind.Clean) ask.put("profile", CLEAN_PROFILE)
+                        historyItems(Link.call("session.resume", ask, 180).optJSONArray("messages") ?: JSONArray())
+                    }
+                }
+                withContext(Dispatchers.IO) { writeChat(name, kind, list) }
+            }.getOrNull()
+            done(file)
+        }
+    }
+
+    private fun writeChat(name: String, kind: ChatKind, list: List<Item>): File {
+        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.ROOT)
+        val heading = name.replace(Regex("\\s+"), " ").trim().ifEmpty { tr("Chat") }
+        val other = if (kind == ChatKind.Raw) tr("Model") else "Hermes"
+        val out = StringBuilder("# ").append(heading).append("\n\n")
+        fun head(who: String, at: Long) {
+            out.append("## ").append(who)
+            if (at > 0) out.append(" · ").append(stamp.format(java.util.Date(at)))
+            out.append("\n\n")
+        }
+        for (it in list) {
+            when (it) {
+                is UserItem -> {
+                    head(tr("You"), it.at)
+                    if (it.text.isNotBlank()) out.append(it.text.trim()).append("\n\n")
+                    repeat(it.images.size + it.remote.size) { out.append("_[").append(tr("Photo")).append("]_\n\n") }
+                    for (f in it.files) out.append("_[").append(tr("File")).append(": ").append(f.name).append("]_\n\n")
+                }
+                is AssistantItem -> if (!it.streaming && it.text.isNotBlank()) {
+                    head(other, it.at)
+                    out.append(withoutMediaLines(it.text)).append("\n\n")
+                }
+                else -> {}
+            }
+        }
+        val dir = File(ctx.cacheDir, "export").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
+        // The part before the first dash is dropped when the file is saved: see Keep.name.
+        val safe = heading.replace(Regex("[\\\\/:*?\"<>|]"), " ").trim().take(60).ifEmpty { "chat" }
+        return File(dir, "0-$safe.md").apply { writeText(out.toString()) }
+    }
+
+    // ---- how the model on the PC is doing ----
+
+    /** One graphics card of the PC and how much of its memory is in use, in MiB. */
+    class Gpu(val name: String, val usedMb: Int, val totalMb: Int)
+
+    /**
+     * What the PC tells about the model of the chat on screen: whether it is in memory ("loaded",
+     * "asleep", "loading", "off" or "unknown"), how many requests it answers and how many wait,
+     * each -1 when the model server does not say, and the graphics cards.
+     */
+    class ModelStatus(val model: String, val state: String, val running: Int, val waiting: Int, val gpus: List<Gpu>)
+
+    /** Null when the model does not run on the PC, or when the PC cannot tell. */
+    var modelStatus by mutableStateOf<ModelStatus?>(null)
+        private set
+    private var statusAsking = false
+
+    /** Asks the PC how the model of the chat on screen is doing. Nothing is sent to the model for it. */
+    fun loadModelStatus() {
+        if (statusAsking || !pairing.paired || !Link.state.value.online) return
+        val direct = chatKind == ChatKind.Raw
+        val shown = shownModel
+        if (!direct && shown?.local != true) {
+            modelStatus = null
+            return
+        }
+        statusAsking = true
+        val pc = pcId
+        viewModelScope.launch {
+            val r = runCatching {
+                Link.post("/caduceus/model/status", JSONObject().put("model", if (direct) directPick else shown?.model.orEmpty()).put("direct", direct))
+            }.getOrNull()
+            statusAsking = false
+            if (pc != pcId) return@launch
+            modelStatus = if (r == null || !r.optBoolean("local")) null else {
+                val cards = r.optJSONArray("gpus") ?: JSONArray()
+                ModelStatus(
+                    r.str("model"), r.str("state", "unknown"), r.optInt("running", -1), r.optInt("waiting", -1),
+                    (0 until cards.length()).mapNotNull { cards.optJSONObject(it) }
+                        .map { Gpu(it.str("name"), it.optInt("used_mb"), it.optInt("total_mb")) }.filter { it.totalMb > 0 },
+                )
+            }
+        }
+    }
+
+    // ---- the version of the program on the PC ----
+
+    /**
+     * The version of Caduceus Link Desktop on the PC in use. Null until the PC has told it, and
+     * empty for a PC program too old to tell: versions before 0.1.10 do not know the question.
+     */
+    var desktopVersion by mutableStateOf<String?>(null)
+        private set
+
+    /** Whether the program on the PC is older than this app. Some things the app offers then do nothing. */
+    val desktopOlder: Boolean
+        get() = desktopVersion?.let { it.isEmpty() || Updates.newer(BuildInfo.VERSION, it) } ?: false
+
+    private fun learnDesktopVersion() {
+        val pc = pcId
+        viewModelScope.launch {
+            val told = try {
+                Link.post("/caduceus/about", JSONObject()).str("version")
+            } catch (e: LinkException) {
+                if (e.code in 400..599) "" else null // the PC answered, but not to this question: an older program
+            } catch (e: Exception) {
+                null
+            }
+            if (pc != pcId || told == null) return@launch
+            desktopVersion = told
+            // Said once for each pair of versions, not at every start.
+            val pair = BuildInfo.VERSION + ">" + told
+            if (desktopOlder && prefs.getString(own("desktop_told"), "") != pair) {
+                prefs.edit().putString(own("desktop_told"), pair).apply()
+                message = tr("Caduceus Link Desktop on %s is older than this app. Update it on the PC.", pairing.pc.ifEmpty { tr("the PC") })
             }
         }
     }
@@ -670,6 +1013,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             }
             else -> pickedModel ?: modelList.standard
         }
+
+    /**
+     * The model a chat with the model alone asks the PC for: the one picked in the app for chats
+     * with Hermes, when it runs on the PC. Empty when nothing on the PC is picked: then the PC
+     * chooses, the model Hermes uses or the first of its model servers that answers.
+     */
+    val directPick: String get() = rememberedPick(false)?.takeIf { it.local == true }?.model.orEmpty()
 
     /** A model can be picked as long as the chat has not begun. */
     val modelOpen: Boolean get() = chatKind != ChatKind.Raw && sessionId == null
@@ -865,7 +1215,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         val run = "raw" + (++rawRuns)
         rawRun = run
-        Link.rawChat(sid, run, thinking, messages)
+        Link.rawChat(sid, run, thinking, directPick, messages)
         saveRaw()
     }
 
@@ -980,14 +1330,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
      * was last looked at, for example because the thinking level was set in the same moment. So
      * this looks, tries, and looks again until the message is really gone.
      */
-    private suspend fun removeNewest(sid: String, text: String): Boolean {
+    private suspend fun removeNewest(sid: String, text: String, must: Boolean = false): Boolean {
         for (attempt in 0 until 10) {
             val r = runCatching { hermes("session.resume", JSONObject().put("session_id", sid), 60) }.getOrNull() ?: return false
             if (r.optBoolean("running")) {
                 kotlinx.coroutines.delay(300)
                 continue
             }
-            val messages = r.optJSONArray("messages") ?: return true
+            val messages = r.optJSONArray("messages") ?: return !must
             var row = 0L
             for (i in messages.length() - 1 downTo 0) {
                 val m = messages.optJSONObject(i) ?: continue
@@ -997,7 +1347,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     break // only the newest message of the user is ever taken back
                 }
             }
-            if (row <= 0) return true
+            if (row <= 0) return !must // with [must], a chat whose newest message is another one is left as it is
             val out = runCatching {
                 hermes(
                     "session.mutate",
@@ -1015,6 +1365,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 if (!out.isNull("revision")) revision = out.optLong("revision")
                 if (!out.isNull("execution_generation")) generation = out.optLong("execution_generation")
             }
+            // Asked to be sure: Hermes has taken it out, and a second look could take the same
+            // words out once more if the message before it said the same.
+            if (must) return true
             // and look once more: only a chat without the message counts
         }
         return false
@@ -1096,6 +1449,62 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putBoolean("prepare_chats", on).apply()
     }
 
+    // A chat that was readied holds nothing until the first real message. The readied chats of
+    // each PC are noted, across a restart of the app, until a message is sent to them.
+    private fun warmNotes(key: String = own("warmed_chats")): Set<String> = prefs.getStringSet(key, emptySet())?.toSet() ?: emptySet()
+
+    private fun noteWarm(sid: String, clean: Boolean) =
+        prefs.edit().putStringSet(own("warmed_chats"), warmNotes() + ((if (clean) "clean:" else "") + sid)).apply()
+
+    /** A real message goes to the chat: from now on it is a chat like any other. */
+    private fun forgetWarm(sid: String, key: String = own("warmed_chats")) {
+        val all = warmNotes(key)
+        val left = all.filter { it.removePrefix("clean:") != sid }.toSet()
+        if (left.size != all.size) prefs.edit().putStringSet(key, left).apply()
+    }
+
+    private var erasingWarm = false
+
+    /**
+     * Erases on the PC the chats that were readied for a conversation and then left without a
+     * word. Hermes names a chat after its first message, so such a chat would stay in the list of
+     * chats, empty, under a name made from the throwaway message. A chat is erased only when it
+     * holds nothing but that message at most: it is looked at first.
+     */
+    private fun eraseUnusedWarm(keep: String? = sessionId) {
+        if (erasingWarm) return
+        val key = own("warmed_chats")
+        val left = warmNotes(key).filter { it.removePrefix("clean:") != keep }
+        if (left.isEmpty()) return
+        erasingWarm = true
+        viewModelScope.launch {
+            undoing?.join() // the throwaway message may still be on its way out
+            for (note in left) {
+                val clean = note.startsWith("clean:")
+                val sid = note.removePrefix("clean:")
+                if (sid == sessionId) continue // the chat was taken up again meanwhile
+                val done = runCatching {
+                    val ask = JSONObject().put("session_id", sid).also { if (clean) it.put("profile", CLEAN_PROFILE) }
+                    val r = Link.call("session.resume", ask, 180)
+                    val messages = r.optJSONArray("messages") ?: JSONArray()
+                    val empty = (0 until messages.length()).none { i ->
+                        val m = messages.optJSONObject(i)
+                        m != null && m.str("role") == "user" && !contentText(m.opt("content")).contains(WARM_UP)
+                    }
+                    if (empty && !r.optBoolean("running")) mutateChat(sid, clean, "delete", JSONObject())
+                    else vlog("a readied chat holds messages and stays")
+                }.onFailure { vlog("a readied chat was not erased: " + it.message.orEmpty().take(120)) }.isSuccess
+                // A chat Hermes no longer knows is refused every time: it is tried at the next occasion once more, and then given up.
+                val tries = prefs.getInt("warm_tries_$sid", 0) + 1
+                if (done || tries >= 3) {
+                    forgetWarm(sid, key)
+                    prefs.edit().remove("warm_tries_$sid").apply()
+                } else prefs.edit().putInt("warm_tries_$sid", tries).apply()
+            }
+            erasingWarm = false
+        }
+    }
+
     private fun warmUp() {
         if (chatKind == ChatKind.Raw) return // the model alone has no instructions to read first
         if (!prepareChats || sessionId != null || warming) return
@@ -1109,6 +1518,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val sid = ensureSession()
                 val text = WARM_UP
                 warmedSession = sid
+                if (!temporary) noteWarm(sid, chatKind == ChatKind.Clean)
                 hermes("prompt.submit", JSONObject().put("session_id", sid).put("text", text).put("submission_id", UUID.randomUUID().toString()), 60)
                 kotlinx.coroutines.withTimeoutOrNull(90_000) { done.await() }
                 val gone = removeNewest(sid, text)
@@ -1261,6 +1671,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         wakeAsked = 0L
         wakeFor = ""
         pcVoice = null
+        pinned = readPins()
+        modelStatus = null
+        desktopVersion = null
     }
 
     /** Ends what runs for the PC in use: the conversation, the chat on screen, the watch on running chats. */
@@ -1336,7 +1749,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private fun onOnline() {
         timed = false // the connection broke under an answer: its pieces no longer come in as they are written
         eraseTempChats()
+        eraseUnusedWarm()
         loadModels()
+        learnDesktopVersion()
         // A new connection knows nothing about the chat that was open, so open it again.
         val sid = sessionId ?: return
         viewModelScope.launch { resume(sid, quiet = true) }
@@ -1385,6 +1800,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun newChat(kind: ChatKind = ChatKind.Hermes, temporary: Boolean = false) {
         stopSpeaking()
         leaveChat()
+        newChats++
         thinkingSeen = 0L // a chat that has not begun has no thinking behind it
         // A temporary chat with Hermes runs in the profile without notes about the user: nothing
         // Hermes knows goes into it, and nothing said in it becomes a note.
@@ -1402,6 +1818,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         pendingImages.clear()
         dropPendingFiles()
         eraseTempChats()
+        eraseUnusedWarm()
         loadModels()
         wakeModel() // the new chat may need another model than the one before it
     }
@@ -1534,13 +1951,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 }
                 val ours = rows.map { it.str("id").ifEmpty { it.str("session_id") } }.toSet()
                 if (pc != pcId) return@launch // the app went over to another PC while this one answered
-                sessions = (rows.map { row(it, ChatKind.Hermes) } + clean.map { row(it, ChatKind.Clean) }.filter { it.id !in ours } + rawRows())
-                    .filter { it.id.isNotEmpty() && it.id !in temp }.distinctBy { it.id }.sortedByDescending { it.lastActive }
+                sessions = ordered(
+                    (rows.map { row(it, ChatKind.Hermes) } + clean.map { row(it, ChatKind.Clean) }.filter { it.id !in ours } + rawRows())
+                        .filter { it.id.isNotEmpty() && it.id !in temp }.distinctBy { it.id },
+                )
             } catch (e: Exception) {
                 if (pc != pcId) return@launch
                 sessionsError = e.message
                 rawRows().takeIf { it.isNotEmpty() }?.let { // the chats kept on the phone need no connection
-                    sessions = it.sortedByDescending { r -> r.lastActive }
+                    sessions = ordered(it)
                     sessionsError = null
                 }
             }
@@ -1566,6 +1985,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 }
                 Background.done(row.id)
                 Background.clear(row.id)
+                if (row.id in pinned) togglePin(row.id)
                 sessions = sessions.filter { it.id != row.id }
                 if (row.id == sessionId) newChat(row.kind) // the chat on screen is gone: a new one of its kind takes its place
             } catch (e: Exception) {
@@ -1612,6 +2032,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         pendingImages.clear()
         dropPendingFiles()
         eraseTempChats()
+        eraseUnusedWarm(keep = id)
         title = ""
         viewModelScope.launch { resume(id, quiet = false) }
     }
@@ -1626,6 +2047,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         pendingImages.clear()
         dropPendingFiles()
         eraseTempChats()
+        eraseUnusedWarm(keep = row.id)
         title = row.title.ifEmpty { row.preview }
         viewModelScope.launch { resume(row.id, quiet = false) }
     }
@@ -1650,7 +2072,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val level = r.optJSONObject("info")?.str("reasoning_effort").orEmpty()
                 thinking = if (LEVELS.any { it.first == level }) level else ""
             }
-            r.optJSONObject("info")?.str("title")?.let { adoptTitle(it) }
+            if (warmedSession == null || warmedSession != sessionId) r.optJSONObject("info")?.str("title")?.let { adoptTitle(it) }
             val fresh = historyItems(r.optJSONArray("messages") ?: JSONArray())
             items.clear()
             items.addAll(fresh)
@@ -1886,6 +2308,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     .put("text", (note?.let { "$it\n\n" } ?: "") + (if (refs.isEmpty()) "" else refs.joinToString("\n") + "\n\n") + words)
                     .put("submission_id", UUID.randomUUID().toString())
                 if (attachments.length() > 0) params.put("attachments", attachments)
+                forgetWarm(sid)
                 val admission = hermes("prompt.submit", params, 120).str("admission_id")
                 if (moved) return@launch // the rest is bookkeeping for the chat on screen
                 if (warmedSession == sid && text.isNotBlank()) {
@@ -2006,6 +2429,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun onEvent(e: JSONObject) {
         val sid = e.str("session_id")
+        if (warming && sid.isNotEmpty() && sid == warmedSession && sid != sessionId && e.str("type") == "message.complete") warmed?.complete(Unit)
         if (sid.isNotEmpty() && sid != sessionId) return
         if (e.str("admission_id").let { it.isNotEmpty() && it in cancelled }) return // an answer to a message that was taken back
         if (warming) { // the throwaway message is never shown
@@ -2076,7 +2500,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 if (i >= 0) items[i] = (items[i] as QuestionItem).copy(answered = true)
             }
             "error" -> items += NoticeItem(key(), p.str("message", "Something went wrong on the PC."))
-            "session.info" -> adoptTitle(p.str("title"))
+            "session.info" -> if (warmedSession == null || warmedSession != sessionId) adoptTitle(p.str("title")) // not the name made from the throwaway message
             "message.complete" -> complete(p)
         }
     }
@@ -2112,7 +2536,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             // No speed is better than a wrong one: without the count of the hidden thinking none is shown.
             tokens = if (thinkingBefore >= 0 && thinkingSeen >= thinkingBefore) tokens - (thinkingSeen - thinkingBefore) else -1L
         }
-        val rate = if (timed && tokens >= 8 && writeMs >= 300) tokens * 1000.0 / writeMs else null
+        // The first piece comes when its token is written, so the pieces after it fill the time.
+        // An answer written in under a third of a second is too short to measure.
+        val rate = if (timed && tokens >= 8 && writeMs >= 300) (tokens - 1) * 1000.0 / writeMs else null
         timed = false
         if (i < 0 && text.isNotBlank()) {
             items += AssistantItem(key(), text, at = now, took = took, rate = rate)
