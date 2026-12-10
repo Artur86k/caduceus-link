@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,8 +43,10 @@ const (
 	hermesProtocol = "hermes-gateway-v1"
 	maxBackoff     = 15 * time.Second
 	dialTimeout    = 30 * time.Second
-	// MaxAttachment is the largest file the app sends to the PC in one piece.
+	// MaxAttachment is the largest picture or recording the app sends to the PC.
 	MaxAttachment = 25 << 20
+	// MaxDocument is the largest file of any other kind. Hermes takes up to 256 MB in one message.
+	MaxDocument = 100 << 20
 )
 
 // Sink receives everything that happens without being asked for: link state changes and Hermes events.
@@ -486,6 +489,17 @@ func (c *Core) Call(method string, params json.RawMessage, timeout time.Duration
 	if !json.Valid(params) {
 		return nil, errors.New("params is not valid JSON")
 	}
+	return c.call(func(id int64) ([]byte, io.Reader, error) {
+		frame, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+		return frame, nil, err
+	}, timeout)
+}
+
+// call sends one request, which build writes out for the number it is given, and waits for the
+// answer. A request too large to hold in memory is given as its beginning and a reader for the
+// rest, which is read as it is sent. The time allowed runs from the moment the request is sent:
+// a large one may travel long.
+func (c *Core) call(build func(id int64) ([]byte, io.Reader, error), timeout time.Duration) (json.RawMessage, error) {
 	c.mu.Lock()
 	sock := c.sock
 	if sock == nil {
@@ -498,13 +512,22 @@ func (c *Core) Call(method string, params json.RawMessage, timeout time.Duration
 	c.pending[id] = ch
 	c.mu.Unlock()
 
-	frame, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
 	drop := func() {
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()
 	}
-	if err := sock.WriteText(frame); err != nil {
+	frame, rest, err := build(id)
+	if err != nil {
+		drop()
+		return nil, err
+	}
+	if rest == nil {
+		err = sock.WriteText(frame)
+	} else if err = sock.WriteTextFrom(io.MultiReader(bytes.NewReader(frame), rest)); err != nil {
+		sock.Close() // the request may be half sent, and nothing can follow it on this connection
+	}
+	if err != nil {
 		drop()
 		return nil, errors.New("connection lost")
 	}
@@ -648,16 +671,17 @@ func (c *Core) AttachFile(sessionID, file, name string) (json.RawMessage, error)
 // is where the file lies on the PC. Hermes reads a text file itself and opens anything else with
 // its tools. A chat of another profile than the main one is named with profile.
 func (c *Core) AttachDocument(sessionID, file, name, kind, profile string) (json.RawMessage, error) {
-	fi, err := os.Stat(file)
+	f, err := os.Open(file)
 	if err != nil {
 		return nil, err
 	}
-	if fi.Size() > MaxAttachment {
-		return nil, errors.New("the file is larger than 25 MB")
-	}
-	b, err := os.ReadFile(file)
+	defer f.Close()
+	fi, err := f.Stat()
 	if err != nil {
 		return nil, err
+	}
+	if fi.Size() > MaxDocument {
+		return nil, errors.New("the file is larger than 100 MB")
 	}
 	if name == "" {
 		name = filepath.Base(file)
@@ -665,12 +689,60 @@ func (c *Core) AttachDocument(sessionID, file, name, kind, profile string) (json
 	if kind == "" || strings.ContainsAny(kind, ";, \t\r\n") {
 		kind = "application/octet-stream"
 	}
-	p := map[string]any{"session_id": sessionID, "name": name, "data_url": "data:" + kind + ";base64," + base64.StdEncoding.EncodeToString(b)}
+	p := map[string]any{"session_id": sessionID, "name": name}
 	if profile != "" {
 		p["profile"] = profile
 	}
-	params, _ := json.Marshal(p)
-	return c.Call("file.attach", params, 5*time.Minute)
+	// The request is written out by hand, and the file is read into its place while it is sent:
+	// {"jsonrpc":"2.0","id":7,"method":"file.attach","params":{"name":..,"data_url":"data:..;base64,...."}}
+	// Made the usual way, a file of 100 MB would lie in memory four times over. This way none of it does.
+	head, _ := json.Marshal(p)
+	prefix, _ := json.Marshal("data:" + kind + ";base64,")
+	text := &base64Reader{src: io.LimitReader(f, fi.Size())}
+	out, err := c.call(func(id int64) ([]byte, io.Reader, error) {
+		frame := make([]byte, 0, len(head)+len(prefix)+128)
+		frame = append(frame, `{"jsonrpc":"2.0","id":`...)
+		frame = strconv.AppendInt(frame, id, 10)
+		frame = append(frame, `,"method":"file.attach","params":`...)
+		frame = append(frame, head[:len(head)-1]...)
+		frame = append(frame, `,"data_url":`...)
+		frame = append(frame, prefix[:len(prefix)-1]...)
+		return frame, io.MultiReader(text, strings.NewReader(`"}}`)), nil
+	}, 5*time.Minute)
+	if err != nil && text.err != nil && text.err != io.EOF {
+		return nil, text.err // the file could not be read to its end
+	}
+	return out, err
+}
+
+// base64Reader gives what src holds as base64 text, a piece at a time.
+type base64Reader struct {
+	src  io.Reader
+	raw  []byte // a multiple of three bytes: only the last piece ends in padding
+	buf  []byte
+	text []byte // made and not yet given out
+	err  error  // why no more is coming: io.EOF at the end of src
+}
+
+func (b *base64Reader) Read(p []byte) (int, error) {
+	for len(b.text) == 0 {
+		if b.err != nil {
+			return 0, b.err
+		}
+		if b.raw == nil {
+			b.raw = make([]byte, 3*(64<<10))
+			b.buf = make([]byte, 0, base64.StdEncoding.EncodedLen(len(b.raw)))
+		}
+		n, err := io.ReadFull(b.src, b.raw)
+		if err == io.ErrUnexpectedEOF {
+			err = io.EOF
+		}
+		b.err = err
+		b.text = base64.StdEncoding.AppendEncode(b.buf[:0], b.raw[:n])
+	}
+	n := copy(p, b.text)
+	b.text = b.text[n:]
+	return n, nil
 }
 
 // ForgetFiles asks the PC to delete files this phone sent to Hermes, by the paths Hermes gave for

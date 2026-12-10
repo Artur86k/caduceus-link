@@ -264,7 +264,7 @@
   "The earlier part of this chat was shortened to a summary, to make room in the model's memory.": "Початок цього чату скорочено до стислого переказу, щоб звільнити пам'ять моделі.",
   "Pictures and files need a Hermes chat.": "Для зображень і файлів потрібен чат із Hermes.",
   "This file could not be read.": "Цей файл не вдалося прочитати.",
-  "The file is larger than 25 MB.": "Файл більший за 25 МБ.",
+  "The file is larger than 100 MB.": "Файл більший за 100 МБ.",
   "No more than 6 files go with one message.": "З одним повідомленням можна надіслати не більше 6 файлів.",
   "File": "Файл",
   "Add a picture or a file": "Додати зображення або файл",
@@ -382,5 +382,6 @@
   "What can you do?": "Що ти вмієш?",
   "What leaves your PC, cloud models": "Що залишає ваш ПК, хмарні моделі",
   "You": "Ви",
-  "It uses the model you picked for new chats, when that one runs on your PC. Otherwise the PC takes a model of its own.": "Він використовує модель, яку ви вибрали для нових чатів, якщо вона працює на вашому ПК. Інакше ПК бере одну зі своїх моделей."
+  "It uses the model you picked for new chats, when that one runs on your PC. Otherwise the PC takes a model of its own.": "Він використовує модель, яку ви вибрали для нових чатів, якщо вона працює на вашому ПК. Інакше ПК бере одну зі своїх моделей.",
+  "Wait for the answer or stop it before switching to another PC.": "Дочекайтеся відповіді або зупиніть її, перш ніж переходити до іншого ПК."
 }

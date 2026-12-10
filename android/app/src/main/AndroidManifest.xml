@@ -67,6 +67,21 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <!-- "Ask Caduceus Link" in the menu of selected text in other apps. It only hands the text to the main window. -->
+        <activity
+            android:name=".AskActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="@string/ask_caduceus"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
         <!-- The tile "Talk to Hermes" in the phone's quick settings. It only opens the app. -->
         <service
             android:name=".TalkTile"

@@ -4,7 +4,7 @@ Caduceus Link lets you talk to an AI agent that runs on your own computer from y
 
 This document describes every layer, from the language model on the PC to the app on the phone, and how they fit together. It is written for people who want to run, review or change the software.
 
-Version described: 0.1.10.
+Version described: 0.1.11.
 
 ---
 
@@ -310,7 +310,7 @@ A text, a PDF, a table or anything else goes the same road with a different end.
 
 - A text file is read by Hermes itself and added to the message.
 - Anything else stays on disk, and Hermes is told to open it with its tools.
-- One file may be 25 MB at most, and one message carries six.
+- One file may be 100 MB at most, and one message carries six. A file travels as one WebSocket message, cut into pieces of 256 KB, so that a slow connection has a deadline per piece and not for the whole file. The app reads the file from disk as the pieces go out, so a large file does not take memory on the phone.
 - A picture picked as a file still goes the way of pictures, so that the model sees it.
 - Hermes stores the reference and what it read inside the message. When a chat is opened again the app shows the file's name and the user's words, and nothing else of that.
 - A chat with the model alone takes no files: there is nobody to open them.

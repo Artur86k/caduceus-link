@@ -264,7 +264,7 @@
   "The earlier part of this chat was shortened to a summary, to make room in the model's memory.": "Le début de cette discussion a été réduit à un résumé pour faire de la place dans la mémoire du modèle.",
   "Pictures and files need a Hermes chat.": "Les images et les fichiers nécessitent une discussion Hermes.",
   "This file could not be read.": "Ce fichier n'a pas pu être lu.",
-  "The file is larger than 25 MB.": "Le fichier dépasse 25 Mo.",
+  "The file is larger than 100 MB.": "Le fichier dépasse 100 Mo.",
   "No more than 6 files go with one message.": "Un message emporte 6 fichiers au plus.",
   "File": "Fichier",
   "Add a picture or a file": "Ajouter une image ou un fichier",
@@ -382,5 +382,6 @@
   "What can you do?": "Que sais-tu faire ?",
   "What leaves your PC, cloud models": "Ce qui quitte votre PC, modèles dans le cloud",
   "You": "Vous",
-  "It uses the model you picked for new chats, when that one runs on your PC. Otherwise the PC takes a model of its own.": "Elle utilise le modèle que vous avez choisi pour les nouvelles discussions, s'il tourne sur votre PC. Sinon, le PC prend l'un de ses propres modèles."
+  "It uses the model you picked for new chats, when that one runs on your PC. Otherwise the PC takes a model of its own.": "Elle utilise le modèle que vous avez choisi pour les nouvelles discussions, s'il tourne sur votre PC. Sinon, le PC prend l'un de ses propres modèles.",
+  "Wait for the answer or stop it before switching to another PC.": "Attendez la réponse ou arrêtez-la avant de passer à un autre PC."
 }

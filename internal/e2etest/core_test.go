@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -45,15 +46,47 @@ func srvWrite(w io.Writer, fin bool, op byte, payload []byte) error {
 	return err
 }
 
-// srvRead reads one frame from a client and insists that it is masked, as the standard requires.
+// srvRead reads one message from a client: a long one comes in pieces, with pings and pongs
+// allowed in between, which are given back as they come.
 func srvRead(r *bufio.Reader) (op byte, payload []byte, err error) {
+	var whole []byte
+	var first byte
+	started := false
+	for {
+		fin, op, piece, err := srvReadFrame(r)
+		if err != nil {
+			return 0, nil, err
+		}
+		switch {
+		case op >= 8:
+			if !fin {
+				return 0, nil, errors.New("a control frame in pieces")
+			}
+			return op, piece, nil
+		case op == 0 && !started:
+			return 0, nil, errors.New("a continuation of nothing")
+		case op != 0 && started:
+			return 0, nil, errors.New("a new message inside an unfinished one")
+		case op != 0:
+			first, started = op, true
+		}
+		whole = append(whole, piece...)
+		if fin {
+			return first, whole, nil
+		}
+	}
+}
+
+// srvReadFrame reads one frame from a client and insists that it is masked, as the standard requires.
+func srvReadFrame(r *bufio.Reader) (fin bool, op byte, payload []byte, err error) {
 	var h [8]byte
 	if _, err = io.ReadFull(r, h[:2]); err != nil {
 		return
 	}
+	fin = h[0]&0x80 != 0
 	op = h[0] & 0x0F
 	if h[1]&0x80 == 0 {
-		return 0, nil, errors.New("client frame is not masked")
+		return false, 0, nil, errors.New("client frame is not masked")
 	}
 	n := uint64(h[1] & 0x7F)
 	switch n {
@@ -187,7 +220,8 @@ func (f *fakeHermes) socket(rw http.ResponseWriter, r *http.Request) {
 			head, data, _ := strings.Cut(p.DataURL, ";base64,")
 			raw, _ := base64.StdEncoding.DecodeString(data)
 			ok(map[string]any{"attached": true, "name": p.Name, "path": "C:\\fake\\attachments\\" + p.Name,
-				"ref_text": "@file:attachments/" + p.Name, "bytes": len(raw), "kind": strings.TrimPrefix(head, "data:"), "profile": p.Profile})
+				"ref_text": "@file:attachments/" + p.Name, "bytes": len(raw), "kind": strings.TrimPrefix(head, "data:"), "profile": p.Profile,
+				"sum": fmt.Sprintf("%x", sha256.Sum256(raw))})
 		case "hang":
 			// never answered
 		default:
@@ -443,6 +477,7 @@ func TestCoreFilesAndVoice(t *testing.T) {
 	// A file that is no picture, large enough to need many frames on the way.
 	doc := filepath.Join(dir, "report.pdf")
 	body := bytes.Repeat([]byte("0123456789abcdef"), 200000) // 3.2 MB
+	body = append(body, "the end"...)                        // not a whole number of pieces of any kind
 	if err := os.WriteFile(doc, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -455,8 +490,12 @@ func TestCoreFilesAndVoice(t *testing.T) {
 		Bytes   int    `json:"bytes"`
 		Kind    string `json:"kind"`
 		Profile string `json:"profile"`
+		Sum     string `json:"sum"`
 	}
 	json.Unmarshal(sentDoc, &gotDoc)
+	if gotDoc.Sum != fmt.Sprintf("%x", sha256.Sum256(body)) {
+		t.Fatal("the file did not arrive as it was sent")
+	}
 	if gotDoc.Ref != "@file:attachments/report.pdf" || gotDoc.Bytes != len(body) || gotDoc.Kind != "application/pdf" || gotDoc.Profile != "clean" {
 		t.Fatalf("file as Hermes got it: %+v", gotDoc)
 	}

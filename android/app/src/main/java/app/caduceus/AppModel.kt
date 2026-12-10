@@ -2850,7 +2850,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 f == null -> message = tr("This file could not be read.")
                 f.size > MAX_FILE -> {
                     f.file.parentFile?.deleteRecursively()
-                    message = tr("The file is larger than 25 MB.")
+                    message = tr("The file is larger than 100 MB.")
                 }
                 pendingFiles.size >= 6 -> {
                     f.file.parentFile?.deleteRecursively()
@@ -3817,8 +3817,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         /** The name of the second Hermes profile on the PC that clean chats run in. */
         const val CLEAN_PROFILE = "clean"
 
-        /** The largest file that goes to the PC in one piece. */
-        const val MAX_FILE = 25L * 1024 * 1024
+        /** The largest file that goes to the PC. Pictures are shrunk before, and are far smaller. */
+        const val MAX_FILE = 100L * 1024 * 1024
 
         /** How the note about an interrupted answer begins. Hermes reads it; the chat does not show it. */
         const val VOICE_NOTE = "[Note from the voice app, not said by the user:"

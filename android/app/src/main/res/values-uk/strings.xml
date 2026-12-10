@@ -2,4 +2,5 @@
 <resources>
     <string name="talk_to_hermes">Поговорити з Hermes</string>
     <string name="new_chat">Новий чат</string>
+    <string name="ask_caduceus">Запитати Caduceus Link</string>
 </resources>

@@ -122,22 +122,32 @@ fun App(model: AppModel) {
         }
         return
     }
-    when (screen) {
-        Screen.Sessions -> SessionsScreen(
+    if (screen == Screen.Settings) {
+        SettingsScreen(model, onBack = { screen = Screen.Chat })
+        return
+    }
+    // The list of earlier chats lies to the left of the chat and is pulled over it.
+    val listOpen = screen == Screen.Sessions
+    SideDrawer(
+        open = listOpen,
+        onOpen = { screen = Screen.Sessions },
+        onClose = { screen = Screen.Chat },
+        onShowing = { model.loadSessions() },
+        drawer = {
+            SessionsScreen(
+                model,
+                onBack = { screen = Screen.Chat },
+                onOpen = {
+                    model.openSession(it)
+                    screen = Screen.Chat
+                },
+            )
+        },
+    ) {
+        ChatScreen(
             model,
-            onBack = { screen = Screen.Chat },
-            onOpen = {
-                model.openSession(it)
-                screen = Screen.Chat
-            },
-        )
-        Screen.Settings -> SettingsScreen(model, onBack = { screen = Screen.Chat })
-        else -> ChatScreen(
-            model,
-            onSessions = {
-                model.loadSessions()
-                screen = Screen.Sessions
-            },
+            listOpen = listOpen,
+            onSessions = { screen = Screen.Sessions },
             onSettings = { screen = Screen.Settings },
         )
     }

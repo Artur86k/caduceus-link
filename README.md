@@ -12,7 +12,7 @@ Caduceus Link is a private link between an Android phone and [Hermes Agent](http
 
 There are no accounts, no passwords and no service of ours in between. The only server is your own.
 
-> **State.** This is version 0.1.10, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
+> **State.** This is version 0.1.11, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
 
 ---
 
@@ -95,7 +95,7 @@ sequenceDiagram
 ## What the app can do
 
 - **Chat with Hermes** as at the PC: streamed answers, the model's reasoning, tool activity, approvals and questions from Hermes.
-- **Send pictures and files.** Pictures are shrunk on the phone. Text files, PDFs and anything else go to Hermes as attachments, up to 25 MB each.
+- **Send pictures and files.** Pictures are shrunk on the phone. Text files, PDFs and anything else go to Hermes as attachments, up to 100 MB each.
 - **Receive pictures and audio** that Hermes produced, and save them on the phone.
 - **Talk hands-free.** The phone hears when you start and stop speaking, the PC turns speech into text, and the answer is read aloud while it is still being written. You can interrupt by voice.
 - **Talk in the car.** With the phone connected to a car or a headset over Bluetooth, a conversation uses the hands-free connection, as a phone call does: the car's own microphone and its echo removal. A conversation that is already running moves over when the car connects, and back when it goes. A setting switches this off.
@@ -104,6 +104,8 @@ sequenceDiagram
 - **Use several PCs.** One phone can be paired with more than one PC, each with its own Hermes. You pick the PC in the settings or above the list of chats. Each PC has its own key, chats and models.
 - **Set the thinking level** per chat, rename, put away and erase chats, take a message back.
 - **Share into the app.** Text, links, pictures and files that another app shares land in the message field of a new chat.
+- **Familiar gestures.** A swipe to the right on a chat pulls out the list of earlier chats, and a swipe to the left puts it away. With several PCs paired, a swipe along the top bar goes over to the next or the previous PC.
+- **Ask about selected text.** Select text in a browser or another app and choose "Ask Caduceus Link" in the menu that appears: the text lands in the message field of a new chat.
 - **Ask again.** The newest message can be changed and asked anew, and the answer to it can be written again. Messages with pictures or files are left out of this.
 - **Copy** an answer or a piece of code with one tap.
 - **Find, pin and keep chats.** The list of chats has a search field, a chat can be pinned to the top, and any chat can be saved or shared as a Markdown file. Chats with Hermes are found by their name and first message, chats with the model alone by everything in them.

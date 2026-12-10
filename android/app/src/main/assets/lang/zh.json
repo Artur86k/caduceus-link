@@ -264,7 +264,7 @@
   "The earlier part of this chat was shortened to a summary, to make room in the model's memory.": "此对话较早的部分已缩写为摘要，以便为模型的记忆腾出空间。",
   "Pictures and files need a Hermes chat.": "图片和文件需要 Hermes 对话。",
   "This file could not be read.": "无法读取此文件。",
-  "The file is larger than 25 MB.": "文件超过 25 MB。",
+  "The file is larger than 100 MB.": "文件超过 100 MB。",
   "No more than 6 files go with one message.": "一条消息最多附带 6 个文件。",
   "File": "文件",
   "Add a picture or a file": "添加图片或文件",
@@ -382,5 +382,6 @@
   "What can you do?": "你能做什么？",
   "What leaves your PC, cloud models": "哪些内容会离开您的电脑、云端模型",
   "You": "您",
-  "It uses the model you picked for new chats, when that one runs on your PC. Otherwise the PC takes a model of its own.": "它使用您为新对话选择的模型，前提是该模型在您的电脑上运行。否则由电脑选用它自己的一个模型。"
+  "It uses the model you picked for new chats, when that one runs on your PC. Otherwise the PC takes a model of its own.": "它使用您为新对话选择的模型，前提是该模型在您的电脑上运行。否则由电脑选用它自己的一个模型。",
+  "Wait for the answer or stop it before switching to another PC.": "请先等回答写完或将其停止，再切换到另一台电脑。"
 }

@@ -22,6 +22,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -196,15 +200,15 @@ private fun Starters(model: AppModel) {
 }
 
 @Composable
-fun ChatScreen(model: AppModel, onSessions: () -> Unit, onSettings: () -> Unit) {
+fun ChatScreen(model: AppModel, listOpen: Boolean, onSessions: () -> Unit, onSettings: () -> Unit) {
     // One way of saving for everything in the chat: pictures, audio clips, pages and files.
-    androidx.compose.runtime.CompositionLocalProvider(LocalSaver provides rememberSaver()) { ChatBody(model, onSessions, onSettings) }
+    androidx.compose.runtime.CompositionLocalProvider(LocalSaver provides rememberSaver()) { ChatBody(model, listOpen, onSessions, onSettings) }
 }
 
 @Composable
-private fun ChatBody(model: AppModel, onSessions: () -> Unit, onSettings: () -> Unit) {
+private fun ChatBody(model: AppModel, listOpen: Boolean, onSessions: () -> Unit, onSettings: () -> Unit) {
     // Going back from a chat shows the list of chats. Going back from the list leaves the app.
-    androidx.activity.compose.BackHandler(onBack = onSessions)
+    androidx.activity.compose.BackHandler(enabled = !listOpen, onBack = onSessions)
     val link by Link.state.collectAsState()
     val list = rememberLazyListState()
     val snackbar = remember { SnackbarHostState() }
@@ -319,9 +323,44 @@ private fun ChatBody(model: AppModel, onSessions: () -> Unit, onSettings: () -> 
         }
         if (model.loading) CircularProgressIndicator(Modifier.align(Alignment.Center))
 
+        // With several PCs paired, a swipe along the top bar goes over to the next or the previous
+        // one. Only here: in the chat itself a sideways swipe is too easily made by chance, and
+        // going over to another PC leaves the chat. The title follows the finger a little, and
+        // hardly at all on the side where no PC is left.
+        val pull = remember { androidx.compose.animation.core.Animatable(0f) }
+        val pullScope = androidx.compose.runtime.rememberCoroutineScope()
+        val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+        val stepPx = with(density) { 56.dp.toPx() }
+        val pcSwipe = if (model.pcs.size < 2) Modifier else Modifier.pointerInput(stepPx) {
+            var moved = 0f
+            detectHorizontalDragGestures(
+                onDragStart = { moved = 0f },
+                onDragCancel = { pullScope.launch { pull.animateTo(0f) } },
+                onDragEnd = {
+                    pullScope.launch { pull.animateTo(0f) }
+                    val at = model.pcs.indexOfFirst { it.id == model.pcId }
+                    val to = if (moved <= -stepPx) at + 1 else if (moved >= stepPx) at - 1 else at
+                    if (at >= 0 && to != at && to in model.pcs.indices && !model.pcBusy) {
+                        if (model.busy) {
+                            model.message = tr("Wait for the answer or stop it before switching to another PC.")
+                        } else {
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            model.usePc(model.pcs[to].id)
+                        }
+                    }
+                },
+            ) { change, amount ->
+                change.consume()
+                moved += amount
+                val at = model.pcs.indexOfFirst { it.id == model.pcId }
+                val free = if (moved < 0) at < model.pcs.lastIndex else at > 0
+                pullScope.launch { pull.snapTo((moved * if (free) 0.5f else 0.12f).coerceIn(-stepPx, stepPx)) }
+            }
+        }
         Box(
             Modifier.align(Alignment.TopCenter).fillMaxWidth().onSizeChanged { topPx = it.height }
                 .background(Brush.verticalGradient(0f to background.copy(alpha = 0.92f), 0.28f to background.copy(alpha = 0.6f), 0.62f to background.copy(alpha = 0.3f), 1f to Color.Transparent))
+                .then(pcSwipe)
                 .statusBarsPadding().padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 22.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -331,7 +370,8 @@ private fun ChatBody(model: AppModel, onSessions: () -> Unit, onSettings: () -> 
                     var picking by remember { mutableStateOf(false) }
                     if (picking) ModelPicker(model) { picking = false }
                     Column(
-                        Modifier.shadow(3.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
+                        Modifier.graphicsLayer { translationX = pull.value }
+                            .shadow(3.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
                             .clickable(onClickLabel = tr("Choose the model")) {
                                 picking = true
                                 model.loadModels(force = true)
@@ -346,7 +386,10 @@ private fun ChatBody(model: AppModel, onSessions: () -> Unit, onSettings: () -> 
                             color = MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.titleSmall,
                         )
-                        StatusLine(link, model.pairing.pc)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            StatusLine(link, model.pairing.pc, Modifier.weight(1f, fill = false))
+                            if (model.pcs.size in 2..8) PcDots(model.pcs.indexOfFirst { it.id == model.pcId }, model.pcs.size)
+                        }
                         if (model.chatKind != ChatKind.Hermes) {
                             Text(
                                 if (model.temporary) tr("Temporary chat") + " · " + (if (model.chatKind == ChatKind.Raw) tr("Model only") else "Hermes")
@@ -652,7 +695,7 @@ private fun TimeNote(text: String) {
 }
 
 @Composable
-private fun StatusLine(link: LinkState, pc: String) {
+private fun StatusLine(link: LinkState, pc: String, modifier: Modifier = Modifier) {
     val name = pc.ifEmpty { tr("the PC") }
     val (color, text) = when (link.state) {
         "online" -> Color(0xFF2E9E5B) to tr("Connected to %s", name)
@@ -660,7 +703,7 @@ private fun StatusLine(link: LinkState, pc: String) {
         "offline" -> MaterialTheme.colorScheme.error to tr("Offline: %s", link.detail.ifEmpty { tr("no connection") })
         else -> MaterialTheme.colorScheme.outline to tr("Not connected")
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(color))
         Text(
             "  $text",
@@ -669,6 +712,19 @@ private fun StatusLine(link: LinkState, pc: String) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/** One dot for each paired PC, the one in use marked: a swipe along the top bar goes to its neighbours. */
+@Composable
+private fun PcDots(at: Int, count: Int) {
+    Row(Modifier.padding(start = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        for (n in 0 until count) {
+            Box(
+                Modifier.size(5.dp).clip(CircleShape)
+                    .background(if (n == at) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)),
+            )
+        }
     }
 }
 

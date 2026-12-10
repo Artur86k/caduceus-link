@@ -3,4 +3,5 @@
     <string name="app_name">Caduceus Link</string>
     <string name="talk_to_hermes">Talk to Hermes</string>
     <string name="new_chat">New chat</string>
+    <string name="ask_caduceus">Ask Caduceus Link</string>
 </resources>

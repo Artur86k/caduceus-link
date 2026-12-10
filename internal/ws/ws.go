@@ -35,6 +35,11 @@ const (
 	DefaultMaxMessage = 128 << 20
 
 	writeTimeout = 60 * time.Second
+
+	// fragment is the largest piece a message is sent in. A file of 100 MB is one message of
+	// 133 MB. Sent as one piece it would have to arrive within writeTimeout, and no pong could
+	// be sent while it travels. In pieces, each has its own deadline and pongs pass in between.
+	fragment = 256 << 10
 )
 
 // ErrClosed is returned by Read after the other side closed the WebSocket in the normal way.
@@ -57,7 +62,8 @@ func (e *StatusError) Error() string {
 type Conn struct {
 	c           net.Conn
 	br          *bufio.Reader
-	wmu         sync.Mutex
+	wmu         sync.Mutex // one frame at a time
+	mmu         sync.Mutex // one text message at a time: its pieces must not mix with another's
 	Subprotocol string
 	MaxMessage  int64
 }
@@ -174,7 +180,7 @@ func (w *Conn) Read() (op byte, data []byte, err error) {
 		}
 		switch fop {
 		case opPing:
-			if err := w.writeFrame(opPong, payload); err != nil {
+			if err := w.writeFrame(opPong, true, payload); err != nil {
 				return 0, nil, err
 			}
 			continue
@@ -184,7 +190,7 @@ func (w *Conn) Read() (op byte, data []byte, err error) {
 			if len(payload) > 2 {
 				payload = payload[:2]
 			}
-			w.writeFrame(opClose, payload)
+			w.writeFrame(opClose, true, payload)
 			return 0, nil, ErrClosed
 		case OpText, OpBinary:
 			if started {
@@ -208,10 +214,22 @@ func (w *Conn) Read() (op byte, data []byte, err error) {
 	}
 }
 
-func (w *Conn) writeFrame(op byte, payload []byte) error {
+func (w *Conn) writeFrame(op byte, fin bool, payload []byte) error {
+	return w.writeFrameIn(nil, op, fin, payload)
+}
+
+// writeFrameIn builds the frame in buf when that is large enough, so that the many pieces of a
+// long message do not each take memory of their own.
+func (w *Conn) writeFrameIn(buf []byte, op byte, fin bool, payload []byte) error {
 	n := len(payload)
-	buf := make([]byte, 0, n+14)
-	buf = append(buf, 0x80|op)
+	if cap(buf) < n+14 {
+		buf = make([]byte, 0, n+14)
+	}
+	buf = buf[:0]
+	if fin {
+		op |= 0x80
+	}
+	buf = append(buf, op)
 	switch {
 	case n <= 125:
 		buf = append(buf, 0x80|byte(n))
@@ -241,14 +259,62 @@ func (w *Conn) writeFrame(op byte, payload []byte) error {
 	return err
 }
 
-// WriteText sends one text message.
-func (w *Conn) WriteText(data []byte) error { return w.writeFrame(OpText, data) }
+// WriteText sends one text message. A long one goes in pieces. Pings and pongs may pass between
+// the pieces, another text message may not.
+func (w *Conn) WriteText(data []byte) error {
+	w.mmu.Lock()
+	defer w.mmu.Unlock()
+	if len(data) <= fragment {
+		return w.writeFrame(OpText, true, data)
+	}
+	op := byte(OpText)
+	buf := make([]byte, 0, fragment+14)
+	for len(data) > fragment {
+		if err := w.writeFrameIn(buf, op, false, data[:fragment]); err != nil {
+			return err
+		}
+		data, op = data[fragment:], opCont
+	}
+	return w.writeFrameIn(buf, op, true, data)
+}
+
+// WriteTextFrom sends one text message whose bytes come from r, in pieces, so that a long message
+// is never in memory whole. When it fails, the message may be left unfinished: the connection is
+// of no more use then and the caller closes it.
+func (w *Conn) WriteTextFrom(r io.Reader) error {
+	w.mmu.Lock()
+	defer w.mmu.Unlock()
+	buf := make([]byte, 0, fragment+14)
+	cur, next := make([]byte, fragment), make([]byte, fragment)
+	op := byte(OpText)
+	n, err := io.ReadFull(r, cur)
+	for err == nil {
+		// cur is full. It is the last piece only if nothing comes after it.
+		var m int
+		m, err = io.ReadFull(r, next)
+		if err == io.EOF {
+			break
+		}
+		if err != nil && err != io.ErrUnexpectedEOF {
+			return err
+		}
+		if werr := w.writeFrameIn(buf, op, false, cur[:n]); werr != nil {
+			return werr
+		}
+		op = opCont
+		cur, next, n = next, cur, m
+	}
+	if err != io.EOF && err != io.ErrUnexpectedEOF {
+		return err
+	}
+	return w.writeFrameIn(buf, op, true, cur[:n])
+}
 
 // Ping sends a ping. The answer is consumed inside Read.
-func (w *Conn) Ping() error { return w.writeFrame(opPing, nil) }
+func (w *Conn) Ping() error { return w.writeFrame(opPing, true, nil) }
 
 // Close says goodbye and closes the underlying connection.
 func (w *Conn) Close() error {
-	w.writeFrame(opClose, []byte{0x03, 0xE8}) // 1000, normal closure
+	w.writeFrame(opClose, true, []byte{0x03, 0xE8}) // 1000, normal closure
 	return w.c.Close()
 }
