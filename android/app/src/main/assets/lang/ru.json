@@ -392,5 +392,22 @@
   "Result": "Результат",
   "Show all": "Показать всё",
   "Show less": "Показать меньше",
-  "… cut here: %d characters in all": "… здесь обрезано: всего %d символов"
+  "… cut here: %d characters in all": "… здесь обрезано: всего %d символов",
+  "Setup check": "Проверка настройки",
+  "What works on the PC, and how to fix what does not": "Что работает на ПК и как исправить то, что не работает",
+  "Check now": "Проверить",
+  "Check again": "Проверить ещё раз",
+  "How to set up": "Как настроить",
+  "Looks at every part between the phone and the model. Each line says what works, or what is missing and how to put it right. Nothing is sent to a model.": "Проверяет каждое звено между телефоном и моделью. Каждая строка говорит, что работает, или чего не хватает и как это исправить. Модели ничего не отправляется.",
+  "This phone and the PC": "Этот телефон и ПК",
+  "The phone is connected to %s.": "Телефон подключён к %s.",
+  "The phone is not connected to the PC.": "Телефон не подключён к ПК.",
+  "The app and the PC program": "Приложение и программа на ПК",
+  "Caduceus Link Desktop on %s is older than 0.1.16 and cannot be checked from here. Update it on the PC.": "Caduceus Link Desktop на %s старше версии 0.1.16, и проверить его отсюда нельзя. Обновите его на ПК.",
+  "Model servers at home": "Серверы моделей дома",
+  "\"Model only\" chats": "Чаты «Только модель»",
+  "Clean and temporary chats": "Чистые и временные чаты",
+  "Speech to text": "Речь в текст",
+  "Voice made on the PC": "Голос, созданный на ПК",
+  "Hermes on the PC has no profile named \"clean\", which this kind of chat needs. On the PC run: hermes profile create clean, and then: hermes -p clean model": "В Hermes на ПК нет профиля «clean», который нужен для этого вида чата. На ПК выполните: hermes profile create clean, а затем: hermes -p clean model"
 }

@@ -392,5 +392,22 @@
   "Result": "Ergebnis",
   "Show all": "Alles zeigen",
   "Show less": "Weniger zeigen",
-  "… cut here: %d characters in all": "… hier gekürzt: insgesamt %d Zeichen"
+  "… cut here: %d characters in all": "… hier gekürzt: insgesamt %d Zeichen",
+  "Setup check": "Einrichtung prüfen",
+  "What works on the PC, and how to fix what does not": "Was auf dem PC funktioniert und wie sich der Rest beheben lässt",
+  "Check now": "Jetzt prüfen",
+  "Check again": "Erneut prüfen",
+  "How to set up": "So wird es eingerichtet",
+  "Looks at every part between the phone and the model. Each line says what works, or what is missing and how to put it right. Nothing is sent to a model.": "Prüft jedes Glied zwischen Telefon und Modell. Jede Zeile sagt, was funktioniert oder was fehlt und wie es sich beheben lässt. An ein Modell wird nichts gesendet.",
+  "This phone and the PC": "Dieses Telefon und der PC",
+  "The phone is connected to %s.": "Das Telefon ist mit %s verbunden.",
+  "The phone is not connected to the PC.": "Das Telefon ist nicht mit dem PC verbunden.",
+  "The app and the PC program": "Die App und das PC-Programm",
+  "Caduceus Link Desktop on %s is older than 0.1.16 and cannot be checked from here. Update it on the PC.": "Caduceus Link Desktop auf %s ist älter als 0.1.16 und lässt sich von hier nicht prüfen. Aktualisieren Sie es auf dem PC.",
+  "Model servers at home": "Modellserver zu Hause",
+  "\"Model only\" chats": "Chats „Nur Modell“",
+  "Clean and temporary chats": "Saubere und temporäre Chats",
+  "Speech to text": "Sprache zu Text",
+  "Voice made on the PC": "Auf dem PC erzeugte Stimme",
+  "Hermes on the PC has no profile named \"clean\", which this kind of chat needs. On the PC run: hermes profile create clean, and then: hermes -p clean model": "Hermes auf dem PC hat kein Profil namens „clean“, das diese Art von Chat braucht. Führen Sie auf dem PC aus: hermes profile create clean, und danach: hermes -p clean model"
 }

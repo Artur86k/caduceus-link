@@ -2,7 +2,7 @@
 
 The [README](../README.md) tells you how to install the three parts of Caduceus Link. This guide covers everything around them as well: the language model, Hermes Agent and the settings that make the parts work together. Follow it from top to bottom on a PC that has none of it yet. Every step ends with a check, so you know it works before you go on.
 
-It describes version 0.1.15 and was tried with Hermes Agent 0.23 on Windows 10 and on Ubuntu 24.04.
+It describes version 0.1.16 and was tried with Hermes Agent 0.23 on Windows 10 and on Ubuntu 24.04.
 
 ## What you end up with
 
@@ -197,6 +197,8 @@ Do these on the phone, away from the PC if you can, on mobile data.
 
 ## When something does not work
 
+Start with the **Setup check**: a page of that name in the Desktop window, and **Settings**, **Setup check** in the app, from version 0.1.16. It looks at the relay, Hermes, the model servers, the kinds of chat, speech and the voice, and says for each what is wrong and how to put it right. The table below covers what it cannot see.
+
 | What you see | Why | What to do |
 |---|---|---|
 | The app connects and drops again every few seconds | Caduceus Link Desktop runs, but Hermes does not answer on the PC | Look at the **Hermes** line in the Desktop window: it names the reason. Run the check of Step 2 on the PC |
@@ -207,7 +209,8 @@ Do these on the phone, away from the PC if you can, on mobile data.
 | The first answer after a pause takes half a minute or more | The model server had put the model away and loads it again | Normal for the first question. From 0.1.6 the app asks for the model when it opens; both the app and Desktop must be 0.1.6 or newer for that |
 | The app asks **Use a cloud model?** | The chat would run on a cloud model: Hermes's default is one, or you picked one | Agree, or tap the model's name and pick a local one |
 | A model is missing from the app's list | The list holds the models of the providers set up in Hermes | Add the server to `custom_providers` as in Step 2, wait two minutes and open a new chat |
-| Clean and temporary chats fail, other chats work | There is no Hermes profile named `clean`, or it has no model | See "A second profile" in Step 2 |
+| Clean and temporary chats fail, other chats work | There is no Hermes profile named `clean`, or it has no model. Before 0.1.16 the app gave no answer and no reason; from 0.1.16 it says so | See "A second profile" in Step 2 |
+| Hermes's own model is marked **cloud** although it is your server | Hermes lists it under one of its built-in providers, such as "LM Studio", and gives the app no address for it | Update the app and Desktop to 0.1.16: Desktop reads the address from Hermes's settings |
 | From another computer the model server says the model is not loaded, while it works on the PC | The request reaches another copy of the server, or the server refuses other computers | Make sure one copy runs, and that it listens on the network address |
 | The phone cannot pair | The code is older than ten minutes, or the PC is not connected to the relay | Choose **Pair a phone** again. Check that Desktop shows **Connected** |
 

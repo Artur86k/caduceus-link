@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	version = "0.1.15"
+	version = "0.1.16"
 	title   = "Caduceus Link Desktop"
 )
 

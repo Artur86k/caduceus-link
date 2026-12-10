@@ -2,7 +2,7 @@
 
 This page installs and configures Caduceus Link Desktop the way it runs on the author's home PC. The [README](../README.md) and the [whole-chain guide](SETUP.md) explain every choice; this page makes the choices for you and gives the exact values. Follow it from top to bottom and you get the same setup.
 
-It describes version 0.1.15 on Windows 10 or 11. Linux differs in the paths only; they are in the last table.
+It describes version 0.1.16 on Windows 10 or 11. Linux differs in the paths only; they are in the last table.
 
 ## The setup at a glance
 
@@ -25,6 +25,51 @@ It describes version 0.1.15 on Windows 10 or 11. Linux differs in the paths only
 | Phones | Each paired once with a QR code |
 
 The program takes no video memory and about 20 MB of RAM while its window is closed, so it does not get in the model's way.
+
+## The whole path, hop by hop
+
+```mermaid
+flowchart LR
+    subgraph PH["Phone, anywhere"]
+        APP["Caduceus Link app"]
+    end
+    subgraph SRV["Your server, public address"]
+        REL["Caduceus Link Relay<br/>listens on TCP 47900"]
+    end
+    subgraph PC["The PC, behind the home router"]
+        DESK["Caduceus Link Desktop"]
+        HER["Hermes Agent<br/>gateway on 127.0.0.1"]
+        PIPER["Piper<br/>voice, a local process"]
+        LOCAL["Model server on the PC<br/>127.0.0.1:PORT/v1"]
+    end
+    subgraph LAN["Another computer at home, optional"]
+        NEAR["Model server<br/>192.168.x.x:PORT/v1"]
+    end
+    CLOUD["Cloud model<br/>only when you allow it"]
+
+    APP -- "1. dials out, TCP 47900" --> REL
+    DESK -- "2. dials out, TCP 47900" --> REL
+    APP <-. "3. end-to-end encrypted session,<br/>the relay sees sealed bytes only" .-> DESK
+    DESK -- "4. Hermes chats:<br/>one ticket per request" --> HER
+    HER -- "5. the chat's model" --> LOCAL
+    HER -- "5. or" --> NEAR
+    HER -. "5. or" .-> CLOUD
+    DESK -- "6. Model only chats, wake-up,<br/>model state: past Hermes" --> LOCAL
+    DESK -- "6. or" --> NEAR
+    DESK -- "7. reading aloud" --> PIPER
+```
+
+| Hop | Who starts it | Where to | What travels |
+|---|---|---|---|
+| 1 | The phone | The relay, TCP 47900 | Sealed bytes. The phone proves who it is to the relay |
+| 2 | Desktop | The relay, TCP 47900 | Sealed bytes. No port is opened on the PC or on the home router |
+| 3 | The phone | Desktop, through the relay | Everything the app and the PC say to each other, encrypted from end to end |
+| 4 | Desktop | Hermes, on the same PC only | Chats, files, speech. Desktop asks Hermes for a ticket for each request |
+| 5 | Hermes | The model server of the chat | The conversation. On the PC, on another computer at home, or in the cloud if you allowed that in the app |
+| 6 | Desktop | A model server on the PC or at home | "Model only" chats, the early wake-up of the model, its state, suggested messages. Never a cloud model |
+| 7 | Desktop | Piper, a process on the PC | The text to read aloud; the sound goes back to the phone through hop 3 |
+
+The **Setup check** page of Desktop, and **Settings**, **Setup check** in the app, test hops 2, 4, 5 and 6 and the voice, and say what to do about each one that fails.
 
 ## Before you start
 
@@ -159,6 +204,8 @@ Do this once for each phone. Under **Paired phones** give each one a name you re
 On the phone, tap the model's name under the title of a new chat and pick the model for new chats: the local one, or **As set in Hermes**.
 
 ## 7. Check
+
+First open **Setup check** in the Desktop window. Every line should be green, or yellow for an optional part you did not set up. A red line says what is missing and gives the commands. The app has the same check under **Settings**, **Setup check**.
 
 | Try | You should see |
 |---|---|

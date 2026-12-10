@@ -392,5 +392,22 @@
   "Result": "结果",
   "Show all": "显示全部",
   "Show less": "收起",
-  "… cut here: %d characters in all": "… 此处截断：共 %d 个字符"
+  "… cut here: %d characters in all": "… 此处截断：共 %d 个字符",
+  "Setup check": "检查设置",
+  "What works on the PC, and how to fix what does not": "电脑上哪些正常，以及如何修复不正常的部分",
+  "Check now": "立即检查",
+  "Check again": "再次检查",
+  "How to set up": "如何设置",
+  "Looks at every part between the phone and the model. Each line says what works, or what is missing and how to put it right. Nothing is sent to a model.": "检查手机与模型之间的每一个环节。每一行说明哪些正常，或缺少什么以及如何修复。不会向模型发送任何内容。",
+  "This phone and the PC": "这部手机与电脑",
+  "The phone is connected to %s.": "手机已连接到 %s。",
+  "The phone is not connected to the PC.": "手机未连接到电脑。",
+  "The app and the PC program": "应用与电脑程序",
+  "Caduceus Link Desktop on %s is older than 0.1.16 and cannot be checked from here. Update it on the PC.": "%s 上的 Caduceus Link Desktop 早于 0.1.16，无法从这里检查。请在电脑上更新。",
+  "Model servers at home": "家中的模型服务器",
+  "\"Model only\" chats": "“仅模型”聊天",
+  "Clean and temporary chats": "干净聊天和临时聊天",
+  "Speech to text": "语音转文字",
+  "Voice made on the PC": "在电脑上生成的语音",
+  "Hermes on the PC has no profile named \"clean\", which this kind of chat needs. On the PC run: hermes profile create clean, and then: hermes -p clean model": "电脑上的 Hermes 没有名为“clean”的配置文件，而这种聊天需要它。请在电脑上运行：hermes profile create clean，然后运行：hermes -p clean model"
 }

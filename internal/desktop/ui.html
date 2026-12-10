@@ -241,6 +241,7 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
       <button data-tab="phones">Phones <span class="count" id="nav-phones"></span></button>
       <button data-tab="relay">Relay</button>
       <button data-tab="prefs">Preferences</button>
+      <button data-tab="check">Setup check</button>
       <button data-tab="about">Log and about</button>
     </nav>
 
@@ -377,6 +378,18 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
         </div>
       </section>
 
+      <!-- ----- Setup check ----- -->
+      <section class="pane hide" id="tab-check">
+        <div class="card">
+          <h2>Setup check</h2>
+          <div class="sub">Looks at every part between the phone and the model: the relay, Hermes, the model servers, the kinds of chat and the voice. Each line says what works, or what is missing and how to put it right. Nothing is sent to a model.</div>
+          <p style="margin-top:12px"><button id="check-run" class="main">Check now</button> <button id="check-guide">How to set up</button></p>
+          <div class="error hide" id="check-error"></div>
+          <div id="check-list"></div>
+          <div class="help">Green: it works. Yellow: it works with a limit, or an optional part is not set up. Red: it does not work. The phone shows the same check in its settings, under Setup check.</div>
+        </div>
+      </section>
+
       <!-- ----- Log and about ----- -->
       <section class="pane hide" id="tab-about">
         <div class="card">
@@ -428,15 +441,39 @@ function setHelp(on) {
 $("help-toggle").addEventListener("click", () => setHelp(document.body.classList.contains("nohelp")));
 setHelp(keep.get("help") !== "0");
 
+// ---------- the setup check ----------
+async function runCheck() {
+  const b = $("check-run");
+  busy(b, true, "Checking…"); setError("check-error", null);
+  try {
+    const r = await api("/api/check", {});
+    const box = $("check-list"); box.textContent = "";
+    for (const c of r.checks || []) {
+      const row = document.createElement("div"); row.className = "setting";
+      const head = document.createElement("div"); head.className = "row";
+      const d = document.createElement("span"); d.className = "dot " + ({ ok: "good", warn: "warn", fail: "bad" }[c.state] || "");
+      const text = document.createElement("div"); text.className = "grow";
+      const t = document.createElement("b"); t.textContent = c.title;
+      const s = document.createElement("div"); s.className = "sub"; s.style.whiteSpace = "pre-wrap"; s.textContent = c.detail;
+      text.append(t, s); head.append(d, text); row.append(head);
+      if (c.fix) { const f = document.createElement("div"); f.className = "help"; f.style.whiteSpace = "pre-wrap"; f.style.userSelect = "text"; f.textContent = c.fix; row.append(f); }
+      box.append(row);
+    }
+  } catch (err) { setError("check-error", err); }
+  busy(b, false, "Check again");
+}
+$("check-run").addEventListener("click", runCheck);
+$("check-guide").addEventListener("click", () => api("/api/check/guide", {}).catch(err => setError("check-error", err)));
+
 // ---------- the parts of the window ----------
-const TABS = ["overview", "phones", "relay", "prefs", "about"];
+const TABS = ["overview", "phones", "relay", "prefs", "check", "about"];
 function tab(name) {
   if (!TABS.includes(name)) name = "overview";
   for (const t of TABS) show("tab-" + t, t === name);
   document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
   keep.set("tab", name);
 }
-document.querySelectorAll("#nav button").forEach(b => b.addEventListener("click", () => tab(b.dataset.tab)));
+document.querySelectorAll("#nav button").forEach(b => b.addEventListener("click", () => { tab(b.dataset.tab); if (b.dataset.tab === "check" && !$("check-list").childElementCount) runCheck(); }));
 tab(location.hash.slice(1) || keep.get("tab") || "overview");
 
 // The window used to be narrow. Widen it once so the parts fit side by side.

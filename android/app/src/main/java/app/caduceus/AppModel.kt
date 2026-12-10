@@ -164,6 +164,9 @@ enum class ChatKind { Hermes, Clean, Raw }
  */
 data class ModelChoice(val model: String, val provider: String, val providerName: String, val local: Boolean?)
 
+/** One line of the setup check: what was looked at, how it stands ("ok", "warn", "fail"), and what to do. */
+data class SetupLine(val id: String, val title: String, val state: String, val detail: String, val fix: String)
+
 /** Whether a web address points at the PC itself or at the network at home. */
 private fun localAddress(url: String): Boolean {
     val host = runCatching { java.net.URI(url.trim()).host }.getOrNull()?.lowercase()?.trim('[', ']') ?: return false
@@ -965,6 +968,70 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val desktopOlder: Boolean
         get() = desktopVersion?.let { it.isEmpty() || Updates.newer(BuildInfo.VERSION, it) } ?: false
 
+    // ---- the setup check ----
+    //
+    // The PC program looks at the whole chain, from Hermes to the model servers, and says line by
+    // line what works and how to mend what does not. The app only shows it.
+
+    // What the last check found belongs to the PC it was made on. After a change of PC it is not shown.
+    private var setupOf by mutableStateOf("")
+    private var setupFound by mutableStateOf<List<SetupLine>?>(null)
+    private var setupFailed by mutableStateOf("")
+
+    /** The lines of the last check of the PC in use, or null before the first one. */
+    val setupLines: List<SetupLine>? get() = setupFound.takeIf { setupOf == pcId }
+    val setupError: String get() = setupFailed.takeIf { setupOf == pcId }.orEmpty()
+    var setupBusy by mutableStateOf(false)
+        private set
+
+    fun checkSetup() {
+        if (setupBusy) return
+        setupBusy = true
+        val pc = pcId
+        setupOf = pc
+        setupFailed = ""
+        viewModelScope.launch {
+            try {
+                val r = Link.post("/caduceus/setup", JSONObject())
+                val list = r.optJSONArray("checks") ?: throw LinkException("", 404)
+                val lines = ArrayList<SetupLine>()
+                for (i in 0 until list.length()) {
+                    val c = list.optJSONObject(i) ?: continue
+                    lines += SetupLine(c.str("id"), c.str("title"), c.str("state"), c.str("detail"), c.str("fix"))
+                }
+                if (pc == setupOf) setupFound = lines
+            } catch (e: Exception) {
+                if (pc == setupOf) {
+                    setupFound = null
+                    setupFailed = when {
+                        !Link.state.value.online -> tr("The phone is not connected to the PC.")
+                        desktopVersion?.let { it.isEmpty() || Updates.newer("0.1.16", it) } != false ->
+                            tr("Caduceus Link Desktop on %s is older than 0.1.16 and cannot be checked from here. Update it on the PC.", pairing.pc.ifEmpty { tr("the PC") })
+                        else -> tr("Could not check: %s", e.message.orEmpty())
+                    }
+                }
+            }
+            setupBusy = false
+        }
+    }
+
+    /** The PC on which Hermes is known to have the profile for clean chats. Asked again on any other. */
+    private var cleanProfileSeenOn = ""
+
+    /**
+     * Whether Hermes on the PC lacks the profile that clean and temporary chats live in. Hermes
+     * takes a message for such a chat all the same and then never answers it, so the app asks
+     * before the first message. A PC program too old to tell is taken as having the profile.
+     */
+    private suspend fun cleanProfileMissing(): Boolean {
+        val pc = pcId
+        if (cleanProfileSeenOn == pc) return false
+        val r = runCatching { Link.post("/caduceus/model/default", JSONObject().put("profile", CLEAN_PROFILE)) }.getOrNull() ?: return false
+        if (r.optBoolean("profile_missing")) return true
+        if (r.has("local")) cleanProfileSeenOn = pc
+        return false
+    }
+
     private fun learnDesktopVersion() {
         val pc = pcId
         viewModelScope.launch {
@@ -1095,6 +1162,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             )
         }
         return JSONObject().put("model", r.str("model")).put("provider", r.str("provider")).put("providers", providers)
+            .put("default_model", r.str("default_model")).put("default_local", r.optBoolean("default_local"))
     }
 
     private fun readModels(r: JSONObject): ModelList {
@@ -1117,6 +1185,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             }
         }
         if (standard == null && named.isNotEmpty()) standard = ModelChoice(named, r.str("provider"), r.str("provider"), null)
+        // Hermes names no address for a provider of its own kind, such as "LM Studio", even when
+        // the server behind it is the user's own. The PC program reads the address from Hermes's
+        // settings and tells whether the model Hermes uses runs at home.
+        if (standard != null && standard.local != true && r.optBoolean("default_local") && r.str("default_model") == named) {
+            standard = standard.copy(local = true)
+        }
         return ModelList(all, standard)
     }
 
@@ -1133,7 +1207,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             try {
                 val ask = JSONObject().put("explicit_only", true)
                 if (clean) ask.put("profile", CLEAN_PROFILE)
-                val kept = keepModels(Link.call("model.options", ask, 60))
+                val options = Link.call("model.options", ask, 60)
+                runCatching { Link.post("/caduceus/model/default", JSONObject().put("profile", if (clean) CLEAN_PROFILE else "")) }.getOrNull()?.let {
+                    options.put("default_model", it.str("model")).put("default_local", it.optBoolean("local"))
+                }
+                val kept = keepModels(options)
                 if (pc == pcId) { // an answer of the PC that was left in the meantime says nothing about this one
                     prefs.edit().putString(own(if (clean) "models_clean" else "models_main"), kept.toString()).apply()
                     modelLists = modelLists + (clean to readModels(kept))
@@ -2225,7 +2303,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             return sid
         }
         val create = JSONObject().put("request_id", UUID.randomUUID().toString()).put("source", "gui").put("yolo", autoApprove)
-        if (chatKind == ChatKind.Clean) create.put("profile", CLEAN_PROFILE)
+        if (chatKind == ChatKind.Clean) {
+            if (cleanProfileMissing()) throw LinkException(tr(NO_CLEAN_PROFILE))
+            create.put("profile", CLEAN_PROFILE)
+        }
         if (temporary) create.put("hidden", true) // in no list of chats, on the phone or on the PC
         if (thinking.isNotEmpty()) create.put("reasoning", thinking)
         pickedModel?.let { create.put("model", it.model).put("provider", it.provider) }
@@ -3905,6 +3986,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
         /** The name of the second Hermes profile on the PC that clean chats run in. */
         const val CLEAN_PROFILE = "clean"
+        const val NO_CLEAN_PROFILE = "Hermes on the PC has no profile named \"clean\", which this kind of chat needs. On the PC run: hermes profile create clean, and then: hermes -p clean model"
 
         /** The largest file that goes to the PC. Pictures are shrunk before, and are far smaller. */
         const val MAX_FILE = 100L * 1024 * 1024

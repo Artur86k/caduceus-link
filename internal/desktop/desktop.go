@@ -267,6 +267,8 @@ func (a *App) Start() (string, error) {
 	mux.HandleFunc("/api/phones/remove", a.guard(a.handleRemove))
 	mux.HandleFunc("/api/prefs", a.guard(a.handlePrefs))
 	mux.HandleFunc("/api/voice/sample", a.guard(a.handleVoiceSample))
+	mux.HandleFunc("/api/check", a.guard(a.handleCheck))
+	mux.HandleFunc("/api/check/guide", a.guard(a.handleGuide))
 	mux.HandleFunc("/api/reset", a.guard(a.handleReset))
 	mux.HandleFunc("/api/quit", a.guard(a.handleQuit))
 	mux.HandleFunc("/api/update", a.guard(a.handleUpdate))
@@ -684,6 +686,51 @@ func voiceState(dir string, ref agent.VoiceRef) map[string]any {
 }
 
 // handleVoiceSample speaks a sentence with one voice, so a voice can be chosen by ear.
+// setupGuide is the page that walks through the whole setup.
+const setupGuide = "https://github.com/Artur86k/caduceus-link/blob/main/docs/DESKTOP.md"
+
+// handleGuide shows the setup guide in the user's browser.
+func (a *App) handleGuide(w http.ResponseWriter, r *http.Request) {
+	var in struct{}
+	if err := body(r, &in); err != nil {
+		fail(w, err)
+		return
+	}
+	if err := openAddress(setupGuide); err != nil {
+		fail(w, errors.New("the browser could not be opened: "+err.Error()))
+		return
+	}
+	reply(w, map[string]any{"ok": true})
+}
+
+// handleCheck looks at the whole setup and says, line by line, what works and how to mend what does not.
+func (a *App) handleCheck(w http.ResponseWriter, r *http.Request) {
+	var in struct{}
+	if err := body(r, &in); err != nil {
+		fail(w, err)
+		return
+	}
+	a.mu.Lock()
+	ag := a.ag
+	a.mu.Unlock()
+	if ag == nil {
+		fail(w, errors.New("this PC is not connected to a relay yet, or phones are switched off"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	st := ag.Status()
+	relay := agent.SetupCheck{ID: "relay", Title: "Relay", State: "ok", Detail: "Connected to " + st.RelayAddr + "."}
+	if !st.RelayConnected {
+		relay.State, relay.Detail = "fail", "Not connected to "+st.RelayAddr+"."
+		if st.RelayError != "" {
+			relay.Detail += " " + st.RelayError
+		}
+		relay.Fix = "Check the internet connection of this PC, then that the relay runs on your server (see Relay)."
+	}
+	reply(w, map[string]any{"checks": append([]agent.SetupCheck{relay}, ag.SetupChecks(ctx)...)})
+}
+
 func (a *App) handleVoiceSample(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Name string `json:"name"`

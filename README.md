@@ -12,7 +12,7 @@ Caduceus Link is a private link between an Android phone and [Hermes Agent](http
 
 There are no accounts, no passwords and no service of ours in between. The only server is your own.
 
-> **State.** This is version 0.1.15, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
+> **State.** This is version 0.1.16, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
 
 ---
 
@@ -27,7 +27,7 @@ There are no accounts, no passwords and no service of ours in between. The only 
 - [Install from a release](#install-from-a-release)
 - [Set up](#set-up)
 - [The whole set, from the model to the phone](docs/SETUP.md)
-- [Caduceus Link Desktop on a home PC: a worked example](docs/DESKTOP.md)
+- [Caduceus Link Desktop on a home PC: a worked example, with every hop of the connection](docs/DESKTOP.md)
 - [Update and remove](#update-and-remove)
 - [Build](#build)
 - [What is in this repository](#what-is-in-this-repository)
@@ -116,6 +116,7 @@ sequenceDiagram
 - **Start a conversation from outside the app**, with a tile in the phone's quick settings or by pressing and holding the app's icon.
 - **Set the sizes.** The text of the app and the buttons and message field of the chat each have their own size setting. The settings are divided into parts and have a search field.
 - **Get suggestions for the next message.** After an answer, the model on the PC can propose up to three short messages you might send next; a tap puts one into the message field. Off until you turn it on, and only for chats whose model runs on the PC.
+- **Setup check.** A page in the settings, and one in the PC program, looks at every part between the phone and the model and says what works, what is missing and how to put it right, with the commands to type.
 - **Check for updates** with a button in the settings. The app asks GitHub for the newest version only when you tap it, and your browser downloads the new file. The app also says when Caduceus Link Desktop on the PC is older than itself.
 - **Get a notification** when a long task is done or Hermes needs an answer. No push service is involved.
 - **Seven languages** for the app's own words: English, German, Spanish, French, Russian, Ukrainian, Chinese.

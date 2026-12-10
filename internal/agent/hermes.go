@@ -403,6 +403,14 @@ func (p *hermesProxy) handle(w http.ResponseWriter, r *http.Request) {
 		p.handleAbout(w, r) // which version of the PC program this is
 		return
 	}
+	if r.URL.Path == SetupPath {
+		p.handleSetup(w, r) // a look at the whole setup: nothing is sent to a model
+		return
+	}
+	if r.URL.Path == ModelDefaultPath {
+		p.handleModelDefault(w, r) // the model of a profile, and whether it runs at home
+		return
+	}
 	if r.URL.Path == ModelStatusPath {
 		p.handleModelStatus(w, r) // how the model on this PC is doing: only its server's state is read
 		return

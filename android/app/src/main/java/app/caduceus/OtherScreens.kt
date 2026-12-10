@@ -518,6 +518,7 @@ private fun Choice(title: String, note: String, checked: Boolean, onChange: (Boo
 /** The parts the settings are divided into: the name of each, and a few words on what is in it. */
 private enum class Section(val title: String, val about: String) {
     Pcs("PCs", "The PCs this phone is paired with, adding one, unpairing"),
+    Check("Setup check", "What works on the PC, and how to fix what does not"),
     Look("Appearance", "Language, theme, colour, size of the text and of the buttons"),
     Chat("Chat", "Times, suggested messages, ideas for a new chat, approvals"),
     Voice("Voice", "Reading replies aloud, the voices, the language you speak"),
@@ -552,6 +553,31 @@ private fun Setting.has(query: String): Boolean =
 @Composable
 private fun Note(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** One line of the setup check: a dot for how it stands, what was looked at, what was found, and what to do. */
+@Composable
+private fun CheckLine(state: String, title: String, detail: String, fix: String) {
+    val colour = when (state) {
+        "ok" -> androidx.compose.ui.graphics.Color(0xFF2E9E5B)
+        "warn" -> androidx.compose.ui.graphics.Color(0xFFE0A800)
+        else -> MaterialTheme.colorScheme.error
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        androidx.compose.foundation.layout.Box(
+            Modifier.padding(top = 7.dp).size(10.dp)
+                .background(colour, androidx.compose.foundation.shape.CircleShape),
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodyMedium)
+                    if (fix.isNotEmpty()) Text(fix, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
 }
 
 /** Every setting of the app, in the order of the screen. */
@@ -847,6 +873,42 @@ private fun settingsOf(model: AppModel, link: LinkState, onUnpair: () -> Unit): 
         )
     },
 
+    // ---- Setup check ----
+    Setting(
+        Section.Check,
+        listOf(
+            "Setup check", "Check now", "How to set up", "Model servers at home", "\"Model only\" chats", "Clean and temporary chats",
+            "Speech to text", "Voice made on the PC",
+        ),
+    ) {
+        val pc = model.pairing.pc.ifEmpty { tr("the PC") }
+        androidx.compose.runtime.LaunchedEffect(model.pcId) { if (model.setupLines == null && model.setupError.isEmpty()) model.checkSetup() }
+        Note(tr("Looks at every part between the phone and the model. Each line says what works, or what is missing and how to put it right. Nothing is sent to a model."))
+        OutlinedButton(onClick = { model.checkSetup() }, enabled = !model.setupBusy, modifier = Modifier.fillMaxWidth()) {
+            Text(tr(if (model.setupBusy) "Checking" else if (model.setupLines == null) "Check now" else "Check again"))
+        }
+        CheckLine(
+            if (link.online) "ok" else "fail", tr("This phone and the PC"),
+            if (link.online) tr("The phone is connected to %s.", pc) else tr("The phone is not connected to the PC."), "",
+        )
+        if (model.setupError.isNotEmpty()) {
+            Text(model.setupError, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+        }
+        model.setupLines?.forEach { CheckLine(it.state, tr(it.title), it.detail, it.fix) }
+        model.desktopVersion?.takeIf { it.isNotEmpty() }?.let { version ->
+            CheckLine(
+                if (model.desktopOlder) "warn" else "ok", tr("The app and the PC program"),
+                "Caduceus Link ${BuildInfo.VERSION}, Caduceus Link Desktop $version",
+                if (model.desktopOlder) tr("Caduceus Link Desktop on %s is older than this app. Update it on the PC.", pc) else "",
+            )
+        }
+        val pages = androidx.compose.ui.platform.LocalUriHandler.current
+        OutlinedButton(
+            onClick = { runCatching { pages.openUri("https://github.com/Artur86k/caduceus-link/blob/main/docs/DESKTOP.md") } },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(tr("How to set up")) }
+    },
+
     // ---- Updates ----
     Setting(
         Section.Updates,
@@ -1018,5 +1080,5 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
 }
 
 object BuildInfo {
-    const val VERSION = "0.1.15"
+    const val VERSION = "0.1.16"
 }
