@@ -27,6 +27,7 @@ There are no accounts, no passwords and no service of ours in between. The only 
 - [Install from a release](#install-from-a-release)
 - [Set up](#set-up)
 - [The whole set, from the model to the phone](docs/SETUP.md)
+- [Caduceus Link Desktop on a home PC: a worked example](docs/DESKTOP.md)
 - [Update and remove](#update-and-remove)
 - [Build](#build)
 - [What is in this repository](#what-is-in-this-repository)
@@ -330,7 +331,7 @@ It is signed when `android/local.properties` has a line `signing.properties=/pat
 
 ## Set up
 
-This section sets up the three parts of Caduceus Link on a PC where Hermes already works. For the whole chain, with the language model, Hermes and a check after every step, follow [docs/SETUP.md](docs/SETUP.md).
+This section sets up the three parts of Caduceus Link on a PC where Hermes already works. For the whole chain, with the language model, Hermes and a check after every step, follow [docs/SETUP.md](docs/SETUP.md). For one finished setup with every value filled in, the author's home PC, see [docs/DESKTOP.md](docs/DESKTOP.md).
 
 ```mermaid
 sequenceDiagram

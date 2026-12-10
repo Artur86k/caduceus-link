@@ -143,7 +143,7 @@ The model that reads pictures for Hermes's own tools is set once for each Hermes
 
 ## Step 3. Caduceus Link Desktop and the relay
 
-This is described in full in the README. In short:
+This is described in full in the README, and [DESKTOP.md](DESKTOP.md) walks through one finished setup with every value filled in. In short:
 
 1. **Install Caduceus Link Desktop** on the PC that runs Hermes: [Install from a release](../README.md#install-from-a-release).
 2. **Connect it to a relay** on your server. Desktop installs the relay for you over SSH, or you do it by hand: [Set up, 1](../README.md#1-the-relay-the-easy-way). The server needs TCP port 47900 open.
