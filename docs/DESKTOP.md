@@ -47,16 +47,16 @@ flowchart LR
     end
     CLOUD["Cloud model<br/>only when you allow it"]
 
-    APP -- "1. dials out, TCP 47900" --> REL
-    DESK -- "2. dials out, TCP 47900" --> REL
-    APP <-. "3. end-to-end encrypted session,<br/>the relay sees sealed bytes only" .-> DESK
-    DESK -- "4. Hermes chats:<br/>one ticket per request" --> HER
-    HER -- "5. the chat's model" --> LOCAL
-    HER -- "5. or" --> NEAR
-    HER -. "5. or" .-> CLOUD
-    DESK -- "6. Model only chats, wake-up,<br/>model state: past Hermes" --> LOCAL
-    DESK -- "6. or" --> NEAR
-    DESK -- "7. reading aloud" --> PIPER
+    APP -- "1: dials out, TCP 47900" --> REL
+    DESK -- "2: dials out, TCP 47900" --> REL
+    APP <-. "3: end-to-end encrypted session,<br/>the relay sees sealed bytes only" .-> DESK
+    DESK -- "4: Hermes chats:<br/>one ticket per request" --> HER
+    HER -- "5: the chat's model" --> LOCAL
+    HER -- "5: or" --> NEAR
+    HER -. "5: or" .-> CLOUD
+    DESK -- "6: Model only chats, wake-up,<br/>model state: past Hermes" --> LOCAL
+    DESK -- "6: or" --> NEAR
+    DESK -- "7: reading aloud" --> PIPER
 ```
 
 | Hop | Who starts it | Where to | What travels |
@@ -68,6 +68,8 @@ flowchart LR
 | 5 | Hermes | The model server of the chat | The conversation. On the PC, on another computer at home, or in the cloud if you allowed that in the app |
 | 6 | Desktop | A model server on the PC or at home | "Model only" chats, the early wake-up of the model, its state, suggested messages. Never a cloud model |
 | 7 | Desktop | Piper, a process on the PC | The text to read aloud; the sound goes back to the phone through hop 3 |
+
+What is spoken on hops 4 to 6, request by request, is in [CONNECTIONS.md](CONNECTIONS.md).
 
 The **Setup check** page of Desktop, and **Settings**, **Setup check** in the app, test hops 2, 4, 5 and 6 and the voice, and say what to do about each one that fails.
 

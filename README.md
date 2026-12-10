@@ -28,6 +28,7 @@ There are no accounts, no passwords and no service of ours in between. The only 
 - [Set up](#set-up)
 - [The whole set, from the model to the phone](docs/SETUP.md)
 - [Caduceus Link Desktop on a home PC: a worked example, with every hop of the connection](docs/DESKTOP.md)
+- [The connections on the PC: Hermes and the model server, with Strata, llama.cpp, Ollama and LM Studio](docs/CONNECTIONS.md)
 - [Update and remove](#update-and-remove)
 - [Build](#build)
 - [What is in this repository](#what-is-in-this-repository)

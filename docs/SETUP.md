@@ -29,7 +29,7 @@ Hermes Agent and Caduceus Link Desktop must be on the same computer: Desktop rea
 
 ## Step 1. A model
 
-Hermes needs a language model. Where that model runs decides what the app can do.
+Hermes needs a language model. Where that model runs decides what the app can do. The settings for Strata, llama.cpp, Ollama and LM Studio, and every request that goes to the model server, are in [CONNECTIONS.md](CONNECTIONS.md).
 
 | Where the model runs | Hermes chats | "Model only" chats | Model loaded when the app opens |
 |---|---|---|---|
