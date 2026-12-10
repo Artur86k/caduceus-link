@@ -41,20 +41,7 @@ var errNoLocalAnswer = errors.New("no model server on this PC or in the network 
 
 // hermesConfig fetches the settings of Hermes.
 func (p *hermesProxy) hermesConfig(ctx context.Context) ([]byte, error) {
-	ticket, origin, err := p.t.ticket("native-http", "")
-	if err != nil {
-		return nil, errors.New("Hermes is not reachable on the PC")
-	}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, origin.String()+"/api/config", nil)
-	req.Header.Set(ticketHeader, ticket)
-	resp, err := p.client.RoundTrip(req)
-	if err != nil {
-		p.t.reset()
-		return nil, errors.New("Hermes did not answer on the PC")
-	}
-	config, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	resp.Body.Close()
-	return config, nil
+	return p.profileConfig(ctx, "")
 }
 
 // serverAnswers reports whether a model server is running: it is asked for its list of models.

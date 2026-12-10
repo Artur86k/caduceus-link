@@ -73,7 +73,8 @@ func (p *hermesProxy) profileConfig(ctx context.Context, profile string) ([]byte
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusForbidden {
 		return nil, errNoProfile
 	}
-	return config, nil
+	// Hermes's API does not tell the address of a built-in provider: it is read from Hermes's files.
+	return withModelBase(config, hermesHome(profile)), nil
 }
 
 func (p *hermesProxy) handleModelDefault(w http.ResponseWriter, r *http.Request) {

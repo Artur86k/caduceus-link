@@ -4,7 +4,7 @@ This page describes, request by request, how Caduceus Link Desktop talks to Herm
 
 The link between the phone and the PC is not covered here; it is in [ARCHITECTURE.md](../ARCHITECTURE.md). The step-by-step setup is in [DESKTOP.md](DESKTOP.md) and [SETUP.md](SETUP.md).
 
-It describes version 0.1.16 with Hermes Agent 1.0.
+It describes version 0.1.17 with Hermes Agent 1.0.
 
 ## The three connections
 
@@ -131,7 +131,7 @@ What this decides in the app:
 
 - **The model list.** The app shows the models Hermes offers: those of your own servers and those of the cloud providers set up in Hermes.
 - **The mark "local" or "cloud".** A model is local when its server's address is the PC itself (`127.0.0.1`, `localhost`) or a computer of the home network: a private address (`192.168.x.x`, `10.x.x.x`, `172.16` to `172.31`, `169.254.x.x`) or a name that ends in `.local`. Everything else is cloud, and the app asks before it sends a first message there.
-- **A built-in provider with your own address.** If you chose one of Hermes's built-in providers, such as "LM Studio", and gave it your server's address, Hermes tells the app no address for it. Desktop reads `model.base_url` from the settings and tells the app that Hermes's own model runs at home.
+- **A built-in provider with your own address.** If you chose one of Hermes's built-in providers, such as "LM Studio", and gave it your server's address, Hermes tells the app no address for it. From version 0.1.17 Desktop reads the address from the profile's settings file (`model.base_url`), or for "LM Studio" from `LM_BASE_URL` in the profile's `.env` file, and tells the app that Hermes's own model runs at home.
 
 Each profile has its own settings file. The profile `clean` needs a model too: `hermes -p clean model`.
 
@@ -229,7 +229,7 @@ hermes config set model.context_length CONTEXT
 | **Strata** | `http://127.0.0.1:PORT/v1`, with the port you gave the host when you started it | As Strata lists it at `/v1/models` | Tells the most about its state. Answers one request at a time; others wait, and the app shows how many |
 | **llama.cpp** (`llama-server`) | `http://127.0.0.1:8080/v1` | Any name works with one model loaded; take the one from `/v1/models` | Start it with `--host` set to the PC's network address to serve other computers. Holds its model for as long as it runs |
 | **Ollama** | `http://127.0.0.1:11434/v1` | The tag, for example `qwen3:latest` | Loads a model at the first request and puts it away after a few idle minutes. Its context size is its own setting, not the one in Hermes |
-| **LM Studio** | `http://127.0.0.1:1234/v1` | As shown in its server tab | Switch its local server on. If you pick Hermes's built-in provider "LM Studio", version 0.1.16 is needed for the "local" mark |
+| **LM Studio** | `http://127.0.0.1:1234/v1` | As shown in its server tab | Switch its local server on. If you pick Hermes's built-in provider "LM Studio", version 0.1.17 is needed for the "local" mark |
 | **Another server** | Its own | From `/v1/models` | Works for chats when it speaks the OpenAI chat API. Its state shows as unknown beyond what `/v1/models` says |
 
 ### With Strata, step by step
@@ -279,7 +279,7 @@ flowchart LR
 | Clean and temporary chats cannot start | A, the profile | `hermes profile create clean`, then `hermes -p clean model` |
 | A Hermes chat answers "connection refused" or times out, "Model only" too | B and C | The model server is not running, or its address in Hermes is wrong |
 | Hermes chats work, "Model only" chats are refused | C | The server is not in `custom_providers` or `providers` with a model, its address is not on the PC or at home, or it demands a key |
-| Your own model is marked "cloud" | B | The address is public or a domain name; or it is a built-in provider and Desktop is older than 0.1.16 |
+| Your own model is marked "cloud" | B | The address is public or a domain name; or it is a built-in provider and Desktop is older than 0.1.17 |
 | The first answer takes half a minute | B | The server had put the model away. Normal |
 
 The **Setup check** in Desktop and in the app tests A, B's address and C in one go and names the line that fails.

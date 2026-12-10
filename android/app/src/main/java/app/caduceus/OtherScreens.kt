@@ -882,7 +882,8 @@ private fun settingsOf(model: AppModel, link: LinkState, onUnpair: () -> Unit): 
         ),
     ) {
         val pc = model.pairing.pc.ifEmpty { tr("the PC") }
-        androidx.compose.runtime.LaunchedEffect(model.pcId) { if (model.setupLines == null && model.setupError.isEmpty()) model.checkSetup() }
+        // Looked at afresh when the part is opened, and when the PC or its program changes: an old finding may no longer hold.
+        androidx.compose.runtime.LaunchedEffect(model.pcId, model.desktopVersion) { model.checkSetup() }
         Note(tr("Looks at every part between the phone and the model. Each line says what works, or what is missing and how to put it right. Nothing is sent to a model."))
         OutlinedButton(onClick = { model.checkSetup() }, enabled = !model.setupBusy, modifier = Modifier.fillMaxWidth()) {
             Text(tr(if (model.setupBusy) "Checking" else if (model.setupLines == null) "Check now" else "Check again"))
@@ -1080,5 +1081,5 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
 }
 
 object BuildInfo {
-    const val VERSION = "0.1.16"
+    const val VERSION = "0.1.17"
 }
