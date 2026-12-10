@@ -99,6 +99,26 @@ func TestLocalServers(t *testing.T) {
 	if b, m, local := modelEndpoint([]byte(`{"model":{"default":"big","base_url":"http://192.168.1.20:47831/v1"}}`)); !local || m != "big" || b == "" {
 		t.Fatalf("a default model in the network at home is local: %q %q %v", b, m, local)
 	}
+	keyed := `{"model":"q6","providers":{"10-0-0-9-8080":{"name":"Server","api":"http://10.0.0.9:8080/v1/","default_model":"q8",
+		"models":{"q6":{},"q8":{},"__discovered_model_catalog__":true}},"far":{"base_url":"https://api.example.com/v1","model":"big"}},
+		"custom_providers":[{"base_url":"http://127.0.0.1:11434/v1","model":"small","models":["tiny","small",{"id":"mid"}]}]}`
+	got = localServers([]byte(keyed))
+	want := []modelAt{{"http://127.0.0.1:11434/v1", "small"}, {"http://127.0.0.1:11434/v1", "tiny"}, {"http://127.0.0.1:11434/v1", "mid"},
+		{"http://10.0.0.9:8080/v1", "q8"}, {"http://10.0.0.9:8080/v1", "q6"}}
+	if len(got) != len(want) {
+		t.Fatalf("got %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("at %d: got %v", i, got)
+		}
+	}
+	if b, m, local := modelEndpoint([]byte(keyed)); b != "http://10.0.0.9:8080/v1" || m != "q6" || !local {
+		t.Fatalf("the default model is found among a server's models: %q %q %v", b, m, local)
+	}
+	if b, m, _, err := directModel(context.Background(), http.DefaultTransport, []byte(keyed), "mid"); err != nil || m != "mid" || b != "http://127.0.0.1:11434/v1" {
+		t.Fatalf("a picked model from a server's list: %q %q %v", b, m, err)
+	}
 	if localServers([]byte("not json")) != nil {
 		t.Fatal("bad settings must give no servers")
 	}

@@ -96,7 +96,12 @@ func directModel(ctx context.Context, rt http.RoundTripper, config []byte, want 
 	if len(servers) == 0 {
 		return "", "", false, errNoLocalModel
 	}
+	asked := map[string]bool{}
 	for _, s := range servers {
+		if asked[s.base] { // a server is asked once, for its usual model
+			continue
+		}
+		asked[s.base] = true
 		if serverAnswers(ctx, rt, s.base) {
 			return s.base, s.model, true, nil
 		}

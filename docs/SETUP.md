@@ -2,7 +2,7 @@
 
 The [README](../README.md) tells you how to install the three parts of Caduceus Link. This guide covers everything around them as well: the language model, Hermes Agent and the settings that make the parts work together. Follow it from top to bottom on a PC that has none of it yet. Every step ends with a check, so you know it works before you go on.
 
-It describes version 0.1.14 and was tried with Hermes Agent 0.23 on Windows 10 and on Ubuntu 24.04.
+It describes version 0.1.15 and was tried with Hermes Agent 0.23 on Windows 10 and on Ubuntu 24.04.
 
 ## What you end up with
 
@@ -101,6 +101,7 @@ The name after `custom:` is the entry's name in small letters, with a hyphen in 
 
 This entry matters to Caduceus Link in two ways:
 
+- From 0.1.15 Desktop also reads the servers that Hermes keeps under `providers`, where Hermes's own window puts a custom endpoint, and every model in a server's `models` list, not the `model` line alone.
 - The app's model list offers the models of the servers listed here, next to those of the cloud providers set up in Hermes.
 - A "model only" chat uses the model you picked in the app for new chats (tap the title of a new chat), when that model is in this list and on the same PC or in the network at home.
 - With no such pick, and when Hermes's default is a cloud model, "model only" chats and the wake-up use the first server in this list that has a `model` named and answers: those on the same PC are tried first, then those in the network at home. Put the server you want first, or pick the model in the app.

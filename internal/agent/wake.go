@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -85,11 +86,7 @@ func wakeTarget(ctx context.Context, rt http.RoundTripper, config []byte, want w
 // its API gives the model's name alone and lists the servers under "custom_providers".
 func modelEndpoint(config []byte) (base, model string, local bool) {
 	var cfg struct {
-		Model  json.RawMessage `json:"model"`
-		Custom []struct {
-			BaseURL string `json:"base_url"`
-			Model   string `json:"model"`
-		} `json:"custom_providers"`
+		Model json.RawMessage `json:"model"`
 	}
 	if json.Unmarshal(config, &cfg) != nil {
 		return "", "", false
@@ -105,10 +102,13 @@ func modelEndpoint(config []byte) (base, model string, local bool) {
 	}
 	model = strings.TrimSpace(model)
 	if base == "" && model != "" {
-		for _, c := range cfg.Custom {
-			if strings.TrimSpace(c.Model) == model {
-				base = c.BaseURL
-				break
+	find:
+		for _, s := range hermesServers(config) {
+			for _, m := range s.models {
+				if m == model {
+					base = s.base
+					break find
+				}
 			}
 		}
 	}
@@ -150,29 +150,107 @@ func atHome(base string) bool {
 // modelAt is a model and the server it is asked at.
 type modelAt struct{ base, model string }
 
-// localServers lists the model servers on this PC and in the network at home that Hermes has in
-// its settings: those on this PC first, each group in the order of the settings. A server without
-// a model named for it is left out.
-func localServers(config []byte) []modelAt {
+// hermesServer is a model server of the user's own in the settings of Hermes. models holds its
+// models, the one Hermes takes by default first.
+type hermesServer struct {
+	base   string
+	models []string
+}
+
+// hermesServers lists the model servers of the user's own that Hermes has in its settings.
+// Hermes keeps them in two places: the older list "custom_providers", and the newer "providers",
+// which is keyed by a name for the server. A server names its address as base_url, url or api,
+// its usual model as model or default_model, and may list more models as names or as keys.
+func hermesServers(config []byte) []hermesServer {
 	var cfg struct {
-		Custom []struct {
-			BaseURL string `json:"base_url"`
-			Model   string `json:"model"`
-		} `json:"custom_providers"`
+		Custom    json.RawMessage `json:"custom_providers"`
+		Providers json.RawMessage `json:"providers"`
 	}
 	if json.Unmarshal(config, &cfg) != nil {
 		return nil
 	}
+	var entries []map[string]json.RawMessage
+	json.Unmarshal(cfg.Custom, &entries)
+	var keyed map[string]map[string]json.RawMessage
+	if json.Unmarshal(cfg.Providers, &keyed) == nil {
+		keys := make([]string, 0, len(keyed))
+		for k := range keyed {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			entries = append(entries, keyed[k])
+		}
+	}
+	text := func(e map[string]json.RawMessage, names ...string) string {
+		for _, n := range names {
+			var s string
+			if json.Unmarshal(e[n], &s) == nil && strings.TrimSpace(s) != "" {
+				return strings.TrimSpace(s)
+			}
+		}
+		return ""
+	}
+	var out []hermesServer
+	for _, e := range entries {
+		s := hermesServer{base: strings.TrimRight(text(e, "base_url", "url", "api"), "/")}
+		if s.base == "" {
+			continue
+		}
+		seen := map[string]bool{}
+		add := func(m string) {
+			if m = strings.TrimSpace(m); m != "" && !seen[m] {
+				seen[m] = true
+				s.models = append(s.models, m)
+			}
+		}
+		add(text(e, "model", "default_model"))
+		var list []json.RawMessage
+		var byName map[string]json.RawMessage
+		if json.Unmarshal(e["models"], &list) == nil {
+			for _, item := range list {
+				var name string
+				var row struct {
+					ID string `json:"id"`
+				}
+				if json.Unmarshal(item, &name) == nil {
+					add(name)
+				} else if json.Unmarshal(item, &row) == nil {
+					add(row.ID)
+				}
+			}
+		} else if json.Unmarshal(e["models"], &byName) == nil {
+			names := make([]string, 0, len(byName))
+			for n := range byName {
+				if !strings.HasPrefix(n, "__") {
+					names = append(names, n)
+				}
+			}
+			sort.Strings(names)
+			for _, n := range names {
+				add(n)
+			}
+		}
+		if len(s.models) > 0 {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// localServers lists the models on this PC and in the network at home that Hermes has in its
+// settings: those on this PC first, each group in the order of the settings, and for each server
+// its usual model first. A server without a model named for it is left out.
+func localServers(config []byte) []modelAt {
 	var out, near []modelAt
-	for _, c := range cfg.Custom {
-		base := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
-		model := strings.TrimSpace(c.Model)
-		switch {
-		case model == "":
-		case onThisPC(base):
-			out = append(out, modelAt{base, model})
-		case atHome(base):
-			near = append(near, modelAt{base, model})
+	for _, s := range hermesServers(config) {
+		for _, m := range s.models {
+			switch {
+			case onThisPC(s.base):
+				out = append(out, modelAt{s.base, m})
+			case atHome(s.base):
+				near = append(near, modelAt{s.base, m})
+			}
 		}
 	}
 	return append(out, near...)
