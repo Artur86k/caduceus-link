@@ -34,7 +34,7 @@ func (a *Agent) HermesCheck() (string, error) {
 	if _, ok := a.snapshot().Services["hermes"]; !ok {
 		return "", errors.New("this PC does not offer Hermes to phones")
 	}
-	_, origin, err := a.hermesProxyFor().t.ticket("native-http")
+	_, origin, err := a.hermesProxyFor().t.ticket("native-http", "")
 	if err != nil {
 		return "", err
 	}

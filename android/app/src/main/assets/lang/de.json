@@ -383,5 +383,7 @@
   "What leaves your PC, cloud models": "Was Ihren PC verlässt, Cloud-Modelle",
   "You": "Sie",
   "It uses the model you picked for new chats, when that one runs on your PC. Otherwise the PC takes a model of its own.": "Er nutzt das Modell, das Sie für neue Chats gewählt haben, wenn es auf Ihrem PC läuft. Sonst nimmt der PC eines seiner eigenen Modelle.",
-  "Wait for the answer or stop it before switching to another PC.": "Warten Sie auf die Antwort oder halten Sie sie an, bevor Sie zu einem anderen PC wechseln."
+  "Wait for the answer or stop it before switching to another PC.": "Warten Sie auf die Antwort oder halten Sie sie an, bevor Sie zu einem anderen PC wechseln.",
+  "%s (being fetched)": "%s (wird geholt)",
+  "%s (there is no such file on the PC)": "%s (diese Datei gibt es auf dem PC nicht)"
 }

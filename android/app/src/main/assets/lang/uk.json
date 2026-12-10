@@ -383,5 +383,7 @@
   "What leaves your PC, cloud models": "Що залишає ваш ПК, хмарні моделі",
   "You": "Ви",
   "It uses the model you picked for new chats, when that one runs on your PC. Otherwise the PC takes a model of its own.": "Він використовує модель, яку ви вибрали для нових чатів, якщо вона працює на вашому ПК. Інакше ПК бере одну зі своїх моделей.",
-  "Wait for the answer or stop it before switching to another PC.": "Дочекайтеся відповіді або зупиніть її, перш ніж переходити до іншого ПК."
+  "Wait for the answer or stop it before switching to another PC.": "Дочекайтеся відповіді або зупиніть її, перш ніж переходити до іншого ПК.",
+  "%s (being fetched)": "%s (завантажується)",
+  "%s (there is no such file on the PC)": "%s (такого файлу на ПК немає)"
 }

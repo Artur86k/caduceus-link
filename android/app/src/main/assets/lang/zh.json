@@ -383,5 +383,7 @@
   "What leaves your PC, cloud models": "哪些内容会离开您的电脑、云端模型",
   "You": "您",
   "It uses the model you picked for new chats, when that one runs on your PC. Otherwise the PC takes a model of its own.": "它使用您为新对话选择的模型，前提是该模型在您的电脑上运行。否则由电脑选用它自己的一个模型。",
-  "Wait for the answer or stop it before switching to another PC.": "请先等回答写完或将其停止，再切换到另一台电脑。"
+  "Wait for the answer or stop it before switching to another PC.": "请先等回答写完或将其停止，再切换到另一台电脑。",
+  "%s (being fetched)": "%s（正在获取）",
+  "%s (there is no such file on the PC)": "%s（电脑上没有这个文件）"
 }

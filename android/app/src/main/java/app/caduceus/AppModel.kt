@@ -2629,14 +2629,29 @@ class AppModel(app: Application) : AndroidViewModel(app) {
      * Fetches a file from the PC and keeps it. A file fetched before is used again, unless [fresh]:
      * Hermes often corrects a picture and saves it under the same name, so what a new answer names
      * is fetched again, and the copy kept from before is only the fallback.
+     *
+     * [clean] says the chat belongs to Hermes's profile for clean chats. Hermes keeps the chats of
+     * each profile apart and finds such a chat only under the name of its profile.
      */
-    private suspend fun fetchPicture(path: String, sid: String, fresh: Boolean = false): File? {
+    private suspend fun fetchPicture(path: String, sid: String, clean: Boolean, fresh: Boolean = false): File? {
         val dir = kept("media")
         val name = path.substringAfterLast('/').substringAfterLast('\\')
         val dest = File(dir, "${path.hashCode().toUInt()}-$name")
         if (dest.exists() && !fresh) return dest
         val incoming = File(dest.path + ".new")
-        val got = runCatching { Link.getFile("/api/fs/download?path=${enc(path)}&session_id=${enc(sid)}", incoming) }.isSuccess && incoming.length() > 0
+        val ask = "/api/fs/download?path=${enc(path)}"
+        val chat = "&session_id=${enc(sid)}" + if (clean) "&profile=$CLEAN_PROFILE" else ""
+        var tried = runCatching { Link.getFile(ask + chat, incoming) }
+        var got = tried.isSuccess && incoming.length() > 0
+        if (!got && clean) {
+            // A PC program from before 0.1.12 cannot name the profile to Hermes. Asked without the
+            // chat, Hermes still hands out a file that the answer names by its full path.
+            incoming.delete()
+            tried = runCatching { Link.getFile(ask, incoming) }
+            got = tried.isSuccess && incoming.length() > 0
+        }
+        // A model sometimes names a file it never made. Hermes says so, and so does the chat.
+        if (tried.exceptionOrNull()?.message.equals("File not found", ignoreCase = true)) absent += path else absent -= path
         if (got) {
             dest.delete()
             incoming.renameTo(dest)
@@ -2646,10 +2661,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         return dest.takeIf { it.exists() }
     }
 
+    /** Files an answer names that the PC does not have. */
+    private val absent = HashSet<String>()
+
     private fun fetchSent(item: UserItem) {
         val sid = sessionId ?: return
+        val clean = chatKind == ChatKind.Clean
         viewModelScope.launch {
-            val files = item.remote.mapNotNull { fetchPicture(it, sid) }
+            val files = item.remote.mapNotNull { fetchPicture(it, sid, clean) }
             val i = items.indexOfFirst { it.key == item.key }
             if (i >= 0 && files.isNotEmpty()) (items[i] as? UserItem)?.let { items[i] = it.copy(images = files) }
         }
@@ -2658,13 +2677,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Fetches a file Hermes made from the PC, to be saved on the phone. [done] gets null when it could not be fetched. */
     fun fetchForSaving(file: RemoteFile, done: (File?) -> Unit) {
         val sid = sessionId
-        viewModelScope.launch { done(if (sid == null) null else fetchPicture(file.path, sid, fresh = true)) }
+        val clean = chatKind == ChatKind.Clean
+        viewModelScope.launch { done(if (sid == null) null else fetchPicture(file.path, sid, clean, fresh = true)) }
     }
 
     private fun fetchMedia(item: AssistantItem, fresh: Boolean = false) {
         val paths = mediaPaths(item.text)
         val sid = sessionId
         if (paths.isEmpty() || sid == null) return
+        val clean = chatKind == ChatKind.Clean
         viewModelScope.launch {
             val pictures = ArrayList<File>()
             val audio = ArrayList<File>()
@@ -2672,8 +2693,21 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             val downloads = ArrayList<RemoteFile>()
             val videos = ArrayList<File>()
             val pages = ArrayList<File>()
+            fun nameOf(path: String) = path.substringAfterLast('/').substringAfterLast('\\').substringBefore('?').ifEmpty { path }
+            // A video takes a while to come from the PC. The answer says what is on its way,
+            // unless everything is here within a moment, as it is for files fetched before.
+            val notice = launch {
+                kotlinx.coroutines.delay(700)
+                val waiting = paths.map { nameOf(it) }.filter { PICTURE.containsMatchIn(it) || PAGE.containsMatchIn(it) || VIDEO.containsMatchIn(it) || AUDIO.containsMatchIn(it) }
+                val at = items.indexOfFirst { it.key == item.key }
+                if (at >= 0 && waiting.isNotEmpty()) (items[at] as? AssistantItem)?.let { now ->
+                    if (now.pictures.isEmpty() && now.videos.isEmpty() && now.audio.isEmpty() && now.pages.isEmpty()) {
+                        items[at] = now.copy(files = waiting.map { tr("%s (being fetched)", it) })
+                    }
+                }
+            }
             for (path in paths) {
-                val name = path.substringAfterLast('/').substringAfterLast('\\').substringBefore('?').ifEmpty { path }
+                val name = nameOf(path)
                 val web = path.startsWith("https://")
                 val page = !web && PAGE.containsMatchIn(name)
                 val video = !web && VIDEO.containsMatchIn(name)
@@ -2682,15 +2716,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     downloads += RemoteFile(name, path)
                     continue
                 }
-                val got = if (web) fetchFromWeb(path) else fetchPicture(path, sid, fresh)
+                val got = if (web) fetchFromWeb(path) else fetchPicture(path, sid, clean, fresh)
                 when {
-                    got == null -> files += tr("%s (could not be fetched)", name)
+                    got == null -> files += if (path in absent) tr("%s (there is no such file on the PC)", name) else tr("%s (could not be fetched)", name)
                     page -> pages += got
                     video -> videos += got
                     picture -> pictures += got
                     else -> audio += got
                 }
             }
+            notice.cancel()
             val i = items.indexOfFirst { it.key == item.key }
             if (i >= 0) (items[i] as? AssistantItem)?.let { items[i] = it.copy(pictures = pictures, audio = audio, files = files, downloads = downloads, videos = videos, pages = pages) }
             if (audio.isNotEmpty()) {

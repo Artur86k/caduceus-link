@@ -236,9 +236,37 @@ func (t *ticketer) startLocked() error {
 	return nil
 }
 
-// ticket returns a fresh single-use ticket and the gateway address it is valid for.
+// errProfile is returned when Hermes gives no ticket for the profile a request names.
+type errProfile struct{ code string }
+
+func (e *errProfile) Error() string {
+	return "Hermes gives no access to this profile from here: " + e.code
+}
+
+// requestProfile is the Hermes profile a request names in its address, or "" when it names none
+// or the main one. Hermes keeps the chats of each profile apart, and it serves a chat of another
+// profile, and the files of that chat, only to a ticket made out for that profile.
+func requestProfile(r *http.Request) string {
+	names := r.URL.Query()["profile"]
+	if len(names) != 1 {
+		return ""
+	}
+	name := names[0]
+	if name == "" || name == "current" || name == "default" || len(name) > 64 {
+		return ""
+	}
+	for _, c := range name {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return ""
+		}
+	}
+	return name
+}
+
+// ticket returns a fresh single-use ticket and the gateway address it is valid for. With profile
+// the ticket is made out for that profile of Hermes, otherwise for the one Hermes runs in.
 // If the helper has died, for example because the gateway was restarted on another port, it is started again once.
-func (t *ticketer) ticket(purpose string) (string, *url.URL, error) {
+func (t *ticketer) ticket(purpose, profile string) (string, *url.URL, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var lastErr error
@@ -250,7 +278,11 @@ func (t *ticketer) ticket(purpose string) (string, *url.URL, error) {
 		}
 		t.nextID++
 		id := t.nextID
-		req, _ := json.Marshal(map[string]any{"id": id, "purpose": purpose})
+		ask := map[string]any{"id": id, "purpose": purpose}
+		if profile != "" {
+			ask["profile"] = profile
+		}
+		req, _ := json.Marshal(ask)
 		if _, err := t.stdin.Write(append(req, '\n')); err != nil {
 			lastErr = err
 			t.stopLocked()
@@ -261,6 +293,10 @@ func (t *ticketer) ticket(purpose string) (string, *url.URL, error) {
 			lastErr = err
 			t.stopLocked()
 			continue
+		}
+		if profile != "" && !hl.OK && hl.ID == id {
+			// The helper is well: it is this profile that Hermes does not hand out.
+			return "", nil, &errProfile{code: hl.Error.Code}
 		}
 		if !hl.OK || hl.ID != id || hl.Ticket == "" {
 			lastErr = errors.New("Hermes refused a ticket: " + hl.Error.Code)
@@ -393,7 +429,17 @@ func (p *hermesProxy) handle(w http.ResponseWriter, r *http.Request) {
 	if ws {
 		purpose = "interactive"
 	}
-	ticket, origin, err := p.t.ticket(purpose)
+	// The one WebSocket serves the chats of every profile. A plain request is for one profile.
+	profile := ""
+	if !ws {
+		profile = requestProfile(r)
+	}
+	ticket, origin, err := p.t.ticket(purpose, profile)
+	var refused *errProfile
+	if errors.As(err, &refused) {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
 	if err != nil {
 		http.Error(w, "Hermes is not reachable on the PC: "+err.Error(), http.StatusBadGateway)
 		return

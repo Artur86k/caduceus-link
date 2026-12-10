@@ -4,7 +4,7 @@ Caduceus Link lets you talk to an AI agent that runs on your own computer from y
 
 This document describes every layer, from the language model on the PC to the app on the phone, and how they fit together. It is written for people who want to run, review or change the software.
 
-Version described: 0.1.11.
+Version described: 0.1.12.
 
 ---
 
@@ -80,7 +80,7 @@ Two properties of the gateway shape the design:
 - It listens on a loopback port that changes at every start.
 - It accepts a request only with a single-use ticket.
 
-Hermes ships a helper for programs that forward its port, `hermes gateway tickets --serve`. The Caduceus Link agent runs that helper and adds a ticket to every request. A paired phone therefore speaks plain HTTP and WebSocket through the encrypted link, and no Hermes credential ever leaves the PC.
+Hermes ships a helper for programs that forward its port, `hermes gateway tickets --serve`. The Caduceus Link agent runs that helper and adds a ticket to every request. A paired phone therefore speaks plain HTTP and WebSocket through the encrypted link, and no Hermes credential ever leaves the PC. A ticket is made out for one profile of Hermes. Hermes keeps the chats of each profile apart, so a request for a file of a chat in another profile, such as a clean or a temporary chat, names that profile in its address, and the agent asks the helper for a ticket for it. The one WebSocket serves the chats of every profile.
 
 The helper never starts Hermes. When it reports that no Hermes is running, for example after a restart of the PC, the agent runs `hermes gateway ensure`, the command Hermes has for this: it brings up the background part that the Hermes app would start, without the app's window, and does nothing when that part runs already. This takes about twenty seconds. A phone that asks in the meantime is told that Hermes is being started and tries again by itself. The agent also looks for Hermes as soon as it runs, so that Hermes is up before the first phone asks.
 

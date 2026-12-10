@@ -41,7 +41,7 @@ var errNoLocalAnswer = errors.New("no model server on this PC answers, so there 
 
 // hermesConfig fetches the settings of Hermes.
 func (p *hermesProxy) hermesConfig(ctx context.Context) ([]byte, error) {
-	ticket, origin, err := p.t.ticket("native-http")
+	ticket, origin, err := p.t.ticket("native-http", "")
 	if err != nil {
 		return nil, errors.New("Hermes is not reachable on the PC")
 	}
