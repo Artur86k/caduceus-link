@@ -12,7 +12,7 @@ Caduceus Link is a private link between an Android phone and [Hermes Agent](http
 
 There are no accounts, no passwords and no service of ours in between. The only server is your own.
 
-> **State.** This is version 0.1.12, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
+> **State.** This is version 0.1.13, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
 
 ---
 
@@ -105,6 +105,7 @@ sequenceDiagram
 - **Set the thinking level** per chat, rename, put away and erase chats, take a message back.
 - **Share into the app.** Text, links, pictures and files that another app shares land in the message field of a new chat.
 - **Familiar gestures.** A swipe to the right on a chat pulls out the list of earlier chats, and a swipe to the left puts it away. With several PCs paired, a swipe along the top bar goes over to the next or the previous PC.
+- **See what Hermes did.** A tap on a step of an answer, such as "Running a command", opens it: the command or the query it was given and what came back, each with a button that copies it.
 - **Ask about selected text.** Select text in a browser or another app and choose "Ask Caduceus Link" in the menu that appears: the text lands in the message field of a new chat.
 - **Ask again.** The newest message can be changed and asked anew, and the answer to it can be written again. Messages with pictures or files are left out of this.
 - **Copy** an answer or a piece of code with one tap.

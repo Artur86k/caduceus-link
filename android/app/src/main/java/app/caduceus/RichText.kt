@@ -336,7 +336,7 @@ private fun TableBlock(rows: List<List<String>>, color: Color) {
 
 /** The small button in the corner of a piece of code that copies it. */
 @Composable
-private fun CopyCorner(text: String, modifier: Modifier) {
+fun CopyCorner(text: String, modifier: Modifier) {
     val context = androidx.compose.ui.platform.LocalContext.current
     androidx.compose.foundation.layout.Box(
         modifier.padding(4.dp).size(26.dp).clip(RoundedCornerShape(6.dp))

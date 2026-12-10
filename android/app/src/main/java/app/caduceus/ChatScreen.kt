@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -1081,14 +1082,61 @@ private fun ToolRow(item: ToolItem, showTimes: Boolean) {
         running -> "  ·  ${span(now - item.at)}"
         else -> ""
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        if (item.done) {
-            Icon(Icons.Filled.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+    // A step opens to show what it was given and what came back, as other chats with a model do.
+    val more = item.input.isNotEmpty() || item.output.isNotEmpty()
+    var open by rememberSaveable(item.key) { mutableStateOf(false) }
+    Column {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = if (!more) Modifier else Modifier.clip(RoundedCornerShape(6.dp))
+                .clickable(onClickLabel = if (open) tr("Hide the details") else tr("Show the details")) { open = !open }
+                .padding(vertical = 2.dp),
+        ) {
+            if (item.done) {
+                Icon(Icons.Filled.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+            }
+            Text("  ${toolLabel(item.name)}$time", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (more) {
+                Icon(
+                    if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    if (open) tr("Hide the details") else tr("Show the details"),
+                    Modifier.padding(start = 4.dp).size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
-        Text("  ${toolLabel(item.name)}$time", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (open && more) {
+            Column(Modifier.padding(start = 22.dp, top = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (item.input.isNotEmpty()) StepText(tr("Input"), item.input)
+                if (item.output.isNotEmpty()) StepText(tr("Result"), item.output)
+            }
+        }
     }
+}
+
+/** One part of an opened step: text that can be selected, and copied whole with the button in its corner. */
+@Composable
+private fun StepText(title: String, text: String) {
+    val long = remember(text) { text.length > 700 || text.count { it == '\n' } > 12 }
+    var all by rememberSaveable(title, text.length) { mutableStateOf(false) }
+    Text(title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Box(Modifier.fillMaxWidth()) {
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+            SelectionContainer {
+                Text(
+                    text,
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = if (all || !long) Int.MAX_VALUE else 12,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 10.dp, top = 8.dp, end = 34.dp, bottom = 8.dp),
+                )
+            }
+        }
+        CopyCorner(text, Modifier.align(Alignment.TopEnd))
+    }
+    if (long) TextButton(onClick = { all = !all }) { Text(if (all) tr("Show less") else tr("Show all")) }
 }
 
 @Composable

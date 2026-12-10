@@ -385,5 +385,12 @@
   "It uses the model you picked for new chats, when that one runs on your PC. Otherwise the PC takes a model of its own.": "Usa el modelo que eligió para los chats nuevos, si funciona en su PC. Si no, el PC toma uno de sus propios modelos.",
   "Wait for the answer or stop it before switching to another PC.": "Espere la respuesta o deténgala antes de cambiar a otro PC.",
   "%s (being fetched)": "%s (se está trayendo)",
-  "%s (there is no such file on the PC)": "%s (no existe ese archivo en el PC)"
+  "%s (there is no such file on the PC)": "%s (no existe ese archivo en el PC)",
+  "Show the details": "Mostrar los detalles",
+  "Hide the details": "Ocultar los detalles",
+  "Input": "Entrada",
+  "Result": "Resultado",
+  "Show all": "Mostrar todo",
+  "Show less": "Mostrar menos",
+  "… cut here: %d characters in all": "… cortado aquí: %d caracteres en total"
 }

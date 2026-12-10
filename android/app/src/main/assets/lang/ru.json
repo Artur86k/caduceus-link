@@ -385,5 +385,12 @@
   "It uses the model you picked for new chats, when that one runs on your PC. Otherwise the PC takes a model of its own.": "Он использует модель, которую вы выбрали для новых чатов, если она работает на вашем ПК. Иначе ПК берёт одну из своих моделей.",
   "Wait for the answer or stop it before switching to another PC.": "Дождитесь ответа или остановите его, прежде чем переходить к другому ПК.",
   "%s (being fetched)": "%s (загружается)",
-  "%s (there is no such file on the PC)": "%s (такого файла на ПК нет)"
+  "%s (there is no such file on the PC)": "%s (такого файла на ПК нет)",
+  "Show the details": "Показать подробности",
+  "Hide the details": "Скрыть подробности",
+  "Input": "Запрос",
+  "Result": "Результат",
+  "Show all": "Показать всё",
+  "Show less": "Показать меньше",
+  "… cut here: %d characters in all": "… здесь обрезано: всего %d символов"
 }

@@ -81,7 +81,52 @@ data class ToolItem(
     val at: Long = System.currentTimeMillis(),
     /** How long the step ran, in milliseconds. */
     val took: Long? = null,
+    /** Hermes's own name for this call, to find the step again when it ends. */
+    val id: String = "",
+    /** What the step was given: the command, the query, the address. Empty when Hermes did not say. */
+    val input: String = "",
+    /** What came back. Empty while the step runs, and when Hermes did not say. */
+    val output: String = "",
 ) : Item
+
+/** The most text of a step that is kept, in characters. A web page or a long listing is cut there. */
+private const val STEP_TEXT = 8000
+
+private fun stepText(text: String): String =
+    if (text.length <= STEP_TEXT) text else text.take(STEP_TEXT) + "\n" + tr("… cut here: %d characters in all", text.length)
+
+/** What a step was given, as text to read and to copy: the command, the code, the query, the addresses, or all of it. */
+fun toolInput(args: JSONObject?): String {
+    if (args == null || args.length() == 0) return ""
+    for (k in listOf("command", "code", "query")) (args.opt(k) as? String)?.takeIf { it.isNotBlank() }?.let { return stepText(it) }
+    args.optJSONArray("urls")?.let { a -> return stepText((0 until a.length()).joinToString("\n") { a.optString(it) }) }
+    if (args.length() == 1) (args.opt(args.keys().next()) as? String)?.let { return stepText(it) }
+    return stepText(runCatching { args.toString(2) }.getOrDefault(args.toString()).replace("\\/", "/"))
+}
+
+/** What came back from a step, as text to read and to copy. */
+fun toolOutput(result: Any?): String {
+    var r = result
+    if (r is String) {
+        var t = r.trim()
+        // Hermes wraps what came from outside in a warning for the model. The reader needs what is inside.
+        if (t.startsWith("<untrusted_tool_result")) {
+            t = t.substringAfter('>').substringBeforeLast("</untrusted_tool_result>").trim()
+            if (t.startsWith("The following content was retrieved")) t = t.substringAfter("\n\n", "").trim()
+        }
+        r = (if (t.startsWith("{")) runCatching { JSONObject(t) }.getOrNull() else null) ?: return stepText(t)
+    }
+    if (r is JSONObject) {
+        val said = r.opt("output")
+        if (said is String) {
+            val code = r.optInt("exit_code", 0)
+            val error = (r.opt("error") as? String).orEmpty()
+            return stepText(listOf(said.trimEnd(), if (code != 0) "[exit code $code]" else "", error).filter { it.isNotBlank() }.joinToString("\n"))
+        }
+        return stepText(runCatching { r.toString(2) }.getOrDefault(r.toString()).replace("\\/", "/"))
+    }
+    return if (r == null || r == JSONObject.NULL) "" else stepText(r.toString())
+}
 
 data class ApprovalItem(
     override val key: String,
@@ -2155,13 +2200,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     if (calls != null) for (k in 0 until calls.length()) {
                         val c = calls.optJSONObject(k) ?: continue
                         val name = c.optJSONObject("function")?.str("name").orEmpty().ifEmpty { c.str("name", "tool") }
-                        out += ToolItem(key(), name, true, at = at)
+                        val given = (c.optJSONObject("function") ?: c).opt("arguments")
+                        val args = given as? JSONObject ?: (given as? String)?.let { runCatching { JSONObject(it) }.getOrNull() }
+                        out += ToolItem(key(), name, true, at = at, input = if (args != null) toolInput(args) else (given as? String).orEmpty().take(STEP_TEXT))
                         open.addLast(out.lastIndex)
                     }
                 }
                 "tool" -> open.removeFirstOrNull()?.let { k ->
                     val t = out[k] as ToolItem
-                    if (at >= t.at && t.at > 0) out[k] = t.copy(took = at - t.at)
+                    out[k] = t.copy(took = if (at >= t.at && t.at > 0) at - t.at else t.took, output = toolOutput(contentText(m.opt("content"))))
                 }
             }
         }
@@ -2467,11 +2514,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 thinkingBefore = -1L
                 thoughtsCame = false
                 sealStream()
-                items += ToolItem(key(), p.str("name", "tool"), false)
+                items += ToolItem(key(), p.str("name", "tool"), false, id = p.str("tool_id"), input = toolInput(p.optJSONObject("args")))
             }
             "tool.complete" -> {
-                val i = items.indexOfLast { it is ToolItem && !it.done }
-                if (i >= 0) items[i] = (items[i] as ToolItem).let { it.copy(done = true, took = System.currentTimeMillis() - it.at) }
+                val id = p.str("tool_id")
+                val i = items.indexOfLast { it is ToolItem && !it.done && id.isNotEmpty() && it.id == id }
+                    .let { found -> if (found >= 0) found else items.indexOfLast { it is ToolItem && !it.done } }
+                if (i >= 0) items[i] = (items[i] as ToolItem).let {
+                    it.copy(
+                        done = true, took = System.currentTimeMillis() - it.at,
+                        input = it.input.ifEmpty { toolInput(p.optJSONObject("args")) }, output = toolOutput(p.opt("result")),
+                    )
+                }
             }
             "approval.request" -> {
                 sealStream()
