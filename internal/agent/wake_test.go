@@ -20,7 +20,7 @@ func TestModelEndpoint(t *testing.T) {
 		{`{"model":{"base_url":"http://localhost:11434/v1/","default":"qwen"}}`, "http://localhost:11434/v1", "qwen", true},
 		{`{"model":{"base_url":"http://[::1]:8080/v1","default":"m"}}`, "http://[::1]:8080/v1", "m", true},
 		{`{"model":{"base_url":"https://api.example.com/v1","default":"big"}}`, "https://api.example.com/v1", "big", false},
-		{`{"model":{"base_url":"http://192.168.1.20:8080/v1","default":"m"}}`, "http://192.168.1.20:8080/v1", "m", false},
+		{`{"model":{"base_url":"http://192.168.1.20:8080/v1","default":"m"}}`, "http://192.168.1.20:8080/v1", "m", true},
 		{`{"model":{"default":"cloud-model"}}`, "", "cloud-model", false},
 		{`{"model":"iq3_s","custom_providers":[{"base_url":"http://127.0.0.1:11434/v1","model":"other"},{"base_url":"http://127.0.0.1:47831/v1","model":"iq3_s"}]}`, "http://127.0.0.1:47831/v1", "iq3_s", true},
 		{`{"model":"gpt-big","custom_providers":[{"base_url":"http://127.0.0.1:47831/v1","model":"iq3_s"}]}`, "", "gpt-big", false},
@@ -77,6 +77,27 @@ func TestLocalServers(t *testing.T) {
 	got := localServers([]byte(config))
 	if len(got) != 2 || got[0] != (modelAt{"http://127.0.0.1:11434/v1", "small"}) || got[1] != (modelAt{"http://localhost:8080/v1", "q4"}) {
 		t.Fatalf("got %v", got)
+	}
+	home := `{"model":"cloud-big","custom_providers":[
+		{"base_url":"http://192.168.1.20:47831/v1","model":"big"},
+		{"base_url":"http://8.8.8.8:80/v1","model":"far"},
+		{"base_url":"http://server.local:8080/v1","model":"named"},
+		{"base_url":"http://127.0.0.1:11434/v1","model":"small"}]}`
+	got = localServers([]byte(home))
+	if len(got) != 3 || got[0].model != "small" || got[1].model != "big" || got[2].model != "named" {
+		t.Fatalf("this PC first, then the network at home: got %v", got)
+	}
+	for base, want := range map[string]bool{
+		"http://10.0.0.5:1/v1": true, "http://172.16.3.4/v1": true, "http://172.32.0.1/v1": false,
+		"http://169.254.1.1/v1": true, "http://[::1]:5/v1": true, "http://localhost/v1": true,
+		"https://api.example.com/v1": false, "http://100.64.0.1/v1": false, "ftp://192.168.1.2/": false, "": false,
+	} {
+		if atHome(base) != want {
+			t.Errorf("atHome(%q) = %v", base, !want)
+		}
+	}
+	if b, m, local := modelEndpoint([]byte(`{"model":{"default":"big","base_url":"http://192.168.1.20:47831/v1"}}`)); !local || m != "big" || b == "" {
+		t.Fatalf("a default model in the network at home is local: %q %q %v", b, m, local)
 	}
 	if localServers([]byte("not json")) != nil {
 		t.Fatal("bad settings must give no servers")

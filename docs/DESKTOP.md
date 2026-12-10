@@ -2,7 +2,7 @@
 
 This page installs and configures Caduceus Link Desktop the way it runs on the author's home PC. The [README](../README.md) and the [whole-chain guide](SETUP.md) explain every choice; this page makes the choices for you and gives the exact values. Follow it from top to bottom and you get the same setup.
 
-It describes version 0.1.13 on Windows 10 or 11. Linux differs in the paths only; they are in the last table.
+It describes version 0.1.14 on Windows 10 or 11. Linux differs in the paths only; they are in the last table.
 
 ## The setup at a glance
 

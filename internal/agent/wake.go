@@ -79,7 +79,7 @@ func wakeTarget(ctx context.Context, rt http.RoundTripper, config []byte, want w
 }
 
 // modelEndpoint reads from the settings of Hermes where its model is served and what it is called.
-// local is true when that is a server on this very PC.
+// local is true when that is a server on this PC or in the network at home.
 //
 // Hermes shows its settings in two shapes. Its file has a "model" block with the address in it;
 // its API gives the model's name alone and lists the servers under "custom_providers".
@@ -113,7 +113,7 @@ func modelEndpoint(config []byte) (base, model string, local bool) {
 		}
 	}
 	base = strings.TrimRight(strings.TrimSpace(base), "/")
-	return base, model, onThisPC(base)
+	return base, model, atHome(base)
 }
 
 // onThisPC reports whether the address of a model server points at this very PC.
@@ -129,11 +129,30 @@ func onThisPC(base string) bool {
 	return strings.EqualFold(host, "localhost")
 }
 
+// atHome reports whether the address of a model server points at this PC or at another computer
+// of the network at home: a private address, or a name that ends in .local. It is the rule the
+// app uses for the word "local" next to a model. Any other address counts as the cloud.
+func atHome(base string) bool {
+	if onThisPC(base) {
+		return true
+	}
+	u, err := url.Parse(base)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsPrivate() || ip.IsLinkLocalUnicast()
+	}
+	return strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local")
+}
+
 // modelAt is a model and the server it is asked at.
 type modelAt struct{ base, model string }
 
-// localServers lists the model servers on this PC that Hermes has in its settings, in the order
-// of the settings. A server without a model named for it is left out.
+// localServers lists the model servers on this PC and in the network at home that Hermes has in
+// its settings: those on this PC first, each group in the order of the settings. A server without
+// a model named for it is left out.
 func localServers(config []byte) []modelAt {
 	var cfg struct {
 		Custom []struct {
@@ -144,15 +163,19 @@ func localServers(config []byte) []modelAt {
 	if json.Unmarshal(config, &cfg) != nil {
 		return nil
 	}
-	var out []modelAt
+	var out, near []modelAt
 	for _, c := range cfg.Custom {
 		base := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
 		model := strings.TrimSpace(c.Model)
-		if model != "" && onThisPC(base) {
+		switch {
+		case model == "":
+		case onThisPC(base):
 			out = append(out, modelAt{base, model})
+		case atHome(base):
+			near = append(near, modelAt{base, model})
 		}
 	}
-	return out
+	return append(out, near...)
 }
 
 // wakeModel asks an OpenAI-style model server for one word and reports how long the answer took.

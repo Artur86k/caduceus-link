@@ -2,7 +2,7 @@
 
 The [README](../README.md) tells you how to install the three parts of Caduceus Link. This guide covers everything around them as well: the language model, Hermes Agent and the settings that make the parts work together. Follow it from top to bottom on a PC that has none of it yet. Every step ends with a check, so you know it works before you go on.
 
-It describes version 0.1.13 and was tried with Hermes Agent 0.23 on Windows 10 and on Ubuntu 24.04.
+It describes version 0.1.14 and was tried with Hermes Agent 0.23 on Windows 10 and on Ubuntu 24.04.
 
 ## What you end up with
 
@@ -35,10 +35,10 @@ Hermes needs a language model. Where that model runs decides what the app can do
 |---|---|---|---|
 | A model server on the same PC as Hermes | Yes | Yes | Yes |
 | A cloud model as Hermes's default, and a model server on the same PC listed in Hermes too | Yes, on either | Yes, on the local one | Yes, for a local model picked in the app and for "model only" chats |
-| A model server on another computer at home | Yes | No | No |
+| A model server on another computer at home, from 0.1.14 | Yes | Yes | Yes |
 | A cloud model only | Yes, after you allow cloud models in the app | No | Not needed |
 
-A "model only" chat goes past Hermes straight to the model server, and Caduceus Link never sends such a chat to a cloud service. That is why it needs a model server on the same PC.
+A "model only" chat goes past Hermes straight to the model server, and Caduceus Link never sends such a chat to a cloud service. That is why it needs a model server on the same PC or, from version 0.1.14, on another computer of the network at home: one with a private address such as `192.168.x.x` or `10.x.x.x`, or a name that ends in `.local`. Such a server gets the chat without a key, so it must be one that asks for none.
 
 **A model server on the PC.** Any server that speaks the OpenAI chat API will do. Caduceus Link was tried with [Strata](https://github.com/Niko1221/Strata); Ollama and the server of llama.cpp speak the same API. Start it the way its own instructions say, load a model, and note three things: the address (for example `http://127.0.0.1:11434/v1` for Ollama), the exact name of the model, and how many tokens of context it is loaded with.
 
@@ -102,8 +102,8 @@ The name after `custom:` is the entry's name in small letters, with a hyphen in 
 This entry matters to Caduceus Link in two ways:
 
 - The app's model list offers the models of the servers listed here, next to those of the cloud providers set up in Hermes.
-- A "model only" chat uses the model you picked in the app for new chats (tap the title of a new chat), when that model is in this list and on the same PC.
-- With no such pick, and when Hermes's default is a cloud model, "model only" chats and the wake-up use the first server in this list that is on the same PC, has a `model` named and answers. Put the server you want first, or pick the model in the app.
+- A "model only" chat uses the model you picked in the app for new chats (tap the title of a new chat), when that model is in this list and on the same PC or in the network at home.
+- With no such pick, and when Hermes's default is a cloud model, "model only" chats and the wake-up use the first server in this list that has a `model` named and answers: those on the same PC are tried first, then those in the network at home. Put the server you want first, or pick the model in the app.
 
 For a cloud model, run `hermes model` and choose the provider. Hermes asks for the key itself.
 
@@ -201,8 +201,8 @@ Do these on the phone, away from the PC if you can, on mobile data.
 | The app connects and drops again every few seconds | Caduceus Link Desktop runs, but Hermes does not answer on the PC | Look at the **Hermes** line in the Desktop window: it names the reason. Run the check of Step 2 on the PC |
 | "Hermes Agent was not found on this PC" | The `hermes` command is in none of the usual places | Install Hermes, or write its full path as `"hermes_command"` into `agent.json` in Desktop's settings folder and start Desktop again |
 | "Hermes was not running on the PC and is being started. Try again in half a minute" | Desktop is starting Hermes's background part | Wait and send again |
-| "Hermes has no model in its settings that runs on this PC, so there is no model to talk to directly" | A "model only" chat, and Hermes lists no model server with the address `127.0.0.1` or `localhost` and a model named for it | Add the `custom_providers` entry of Step 2. With the model server on another computer this kind of chat is not available |
-| "no model server on this PC answers, so there is no model to talk to directly" | The model server is listed in Hermes but is not running | Start the model server |
+| "Hermes has no model in its settings that runs on this PC or in the network at home, so there is no model to talk to directly" | A "model only" chat, and Hermes lists no model server with a model named for it at `127.0.0.1`, `localhost` or a private address of the home network | Add the `custom_providers` entry of Step 2, with the server's address. A Desktop older than 0.1.14 takes a server on the same PC only: update it |
+| "no model server on this PC or in the network at home answers, so there is no model to talk to directly" | The model server is listed in Hermes but is not running | Start the model server |
 | The first answer after a pause takes half a minute or more | The model server had put the model away and loads it again | Normal for the first question. From 0.1.6 the app asks for the model when it opens; both the app and Desktop must be 0.1.6 or newer for that |
 | The app asks **Use a cloud model?** | The chat would run on a cloud model: Hermes's default is one, or you picked one | Agree, or tap the model's name and pick a local one |
 | A model is missing from the app's list | The list holds the models of the providers set up in Hermes | Add the server to `custom_providers` as in Step 2, wait two minutes and open a new chat |

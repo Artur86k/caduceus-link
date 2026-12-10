@@ -12,7 +12,7 @@ Caduceus Link is a private link between an Android phone and [Hermes Agent](http
 
 There are no accounts, no passwords and no service of ours in between. The only server is your own.
 
-> **State.** This is version 0.1.13, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
+> **State.** This is version 0.1.14, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
 
 ---
 
@@ -180,7 +180,7 @@ flowchart TB
     K -- "Hermes chat" --> HM["Hermes, main profile<br/>tools, memory, skills"]
     K -- "Clean Hermes chat" --> HC["Hermes, profile 'clean'<br/>tools, no notes about you"]
     K -- "Temporary chat" --> HT["Hermes, profile 'clean', hidden<br/>erased from the PC when you leave"]
-    K -- "Model only" --> MO["Model server on the PC<br/>Hermes never sees it"]
+    K -- "Model only" --> MO["Model server on the PC or at home<br/>Hermes never sees it"]
     HM --> MS["Model the chat runs on<br/>local or cloud"]
     HC --> MS
     HT --> MS
@@ -191,9 +191,9 @@ flowchart TB
 |---|---|---|---|
 | Hermes chat | Hermes, with its tools, memory and skills | Hermes on the PC | Everyday work |
 | Clean Hermes chat | Hermes's second profile, named `clean` | Hermes on the PC | Tasks that should not use, or add to, Hermes's notes about you |
-| Model only | The model server on the PC, past Hermes | The phone only | A quick question to the bare model |
+| Model only | The model server on the PC or in the network at home, past Hermes | The phone only | A quick question to the bare model |
 | Temporary chat | Hermes's `clean` profile, hidden from every list | Nowhere: erased when you leave it | Something you do not want kept |
-| Temporary chat, model only | The model server on the PC | Nowhere | The same, without tools |
+| Temporary chat, model only | The model server on the PC or in the network at home | Nowhere | The same, without tools |
 
 The clean and temporary kinds need a second Hermes profile named `clean`. You create it once in Hermes.
 

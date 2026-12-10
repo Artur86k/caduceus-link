@@ -34,10 +34,10 @@ import (
 const ModelChatPath = "/caduceus/model/chat"
 
 // errNoLocalModel is returned when Hermes knows no model that runs on this PC.
-var errNoLocalModel = errors.New("Hermes has no model in its settings that runs on this PC, so there is no model to talk to directly")
+var errNoLocalModel = errors.New("Hermes has no model in its settings that runs on this PC or in the network at home, so there is no model to talk to directly")
 
 // errNoLocalAnswer is returned when Hermes knows model servers on this PC, but none of them is running.
-var errNoLocalAnswer = errors.New("no model server on this PC answers, so there is no model to talk to directly. Start the model server on the PC")
+var errNoLocalAnswer = errors.New("no model server on this PC or in the network at home answers, so there is no model to talk to directly. Start the model server")
 
 // hermesConfig fetches the settings of Hermes.
 func (p *hermesProxy) hermesConfig(ctx context.Context) ([]byte, error) {
