@@ -147,7 +147,7 @@ The model that reads pictures for Hermes's own tools is set once for each Hermes
 This is described in full in the README, and [DESKTOP.md](DESKTOP.md) walks through one finished setup with every value filled in. In short:
 
 1. **Install Caduceus Link Desktop** on the PC that runs Hermes: [Install from a release](../README.md#install-from-a-release).
-2. **Connect it to a relay** on your server. Desktop installs the relay for you over SSH, or you do it by hand: [Set up, 1](../README.md#1-the-relay-the-easy-way). The server needs TCP port 47900 open.
+2. **Connect it to a relay** on your server. Desktop installs the relay for you over SSH, or you do it by hand: [Set up, 1](../README.md#1-the-relay-the-easy-way). The server needs TCP port 47900 open. Without a server, the PC can carry the relay itself when your home connection has a public address: [RELAY.md](RELAY.md).
 3. **Let it find Hermes.** It looks for the `hermes` command by itself and starts Hermes's background part when needed: [Set up, 2](../README.md#2-the-pc). You do not start Hermes's window for this, and you configure nothing in Hermes for Caduceus Link.
 4. **Optional:** let it start with the PC, in **Preferences**, and let the PC make the voice: [Set up, 5](../README.md#5-optional-the-voice-made-on-the-pc).
 

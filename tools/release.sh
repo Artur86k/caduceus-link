@@ -41,7 +41,7 @@ cp deploy/caduceus-relay.service "$OUT/desktop/relay/"
 
 echo "== programs for Windows"
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -H=windowsgui" -o "$OUT/desktop/caduceus-desktop.exe" ./cmd/caduceus-desktop
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$OUT/caduceus-$V-windows-x64.exe" ./cmd/caduceus
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$OUT/caduceus-link-cli-$V-windows-x64.exe" ./cmd/caduceus
 cp LICENSE NOTICE "$OUT/desktop/"
 cat > "$OUT/desktop/README.txt" <<EOF
 Caduceus Link Desktop $V

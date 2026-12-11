@@ -29,6 +29,8 @@ There are no accounts, no passwords and no service of ours in between. The only 
 - [The whole set, from the model to the phone](docs/SETUP.md)
 - [Caduceus Link Desktop on a home PC: a worked example, with every hop of the connection](docs/DESKTOP.md)
 - [The connections on the PC: Hermes and the model server, with Strata, llama.cpp, Ollama and LM Studio](docs/CONNECTIONS.md)
+- [Where the relay can run: a server, the PC itself, or a private network](docs/RELAY.md)
+- [Planned work](TODO.md)
 - [Update and remove](#update-and-remove)
 - [Build](#build)
 - [What is in this repository](#what-is-in-this-repository)
@@ -231,7 +233,7 @@ flowchart LR
 | | |
 |---|---|
 | **PC** | Windows 10 or 11, or Linux with a desktop (tried on Ubuntu 24.04), with [Hermes Agent](https://github.com/NousResearch/hermes-agent) installed and working: it answers you in its own window before you add the phone. Tested with Hermes 0.23. The program's window needs Microsoft Edge WebView2 on Windows, which Windows 11 has and Windows 10 gets with Edge, and a Chromium-type browser on Linux |
-| **Server** | Any small Linux server with a public address and one free TCP port (default 47900). The relay is a single file and uses a few megabytes of memory |
+| **Server** | Any small Linux server with a public address and one free TCP port (default 47900). The relay is a single file and uses a few megabytes of memory. No server? With a public address at home, or a private network of your own, the PC can carry the relay itself: [docs/RELAY.md](docs/RELAY.md) |
 | **Phone** | Android 8 or newer |
 | **Optional** | Python 3.10 or newer with Piper, and `ffmpeg`, for [the voice made on the PC](#5-optional-the-voice-made-on-the-pc) |
 | **To build** | Go 1.24 or newer. For the app also: JDK 17, the Android SDK (platform 36) and the Android NDK |
@@ -251,7 +253,7 @@ The [Releases](../../releases) page has these files. `VERSION` stands for the nu
 | `caduceus-link-desktop-VERSION-linux-amd64.tar.gz`, `...-arm64.tar.gz` | A Linux PC of any other kind: the same files, unpacked by hand |
 | `caduceus-link-VERSION-android-arm64.apk` | The phone |
 | `caduceus-link-relay-VERSION-linux-amd64`, `...-linux-arm64` | The server, only when you install the relay by hand and without the zip |
-| `caduceus-VERSION-windows-x64.exe` | The command line: an agent without a window, and a test client |
+| `caduceus-VERSION-windows-x64.exe` | Not needed for normal use. The command line for Windows, run from a terminal: the PC side without a window, the relay, and a test client that plays the phone. From the release after 0.1.17 it is named `caduceus-link-cli-VERSION-windows-x64.exe` |
 | `SHA256SUMS.txt` | Checksums of all of them |
 
 **On the PC**
@@ -353,6 +355,8 @@ sequenceDiagram
     Ph->>PC: first handshake with the one-time secret
     Note over Ph,PC: paired: from now on the phone's key is enough
 ```
+
+The relay does not have to be on a rented server. [docs/RELAY.md](docs/RELAY.md) lists the variants: a server, the PC itself with one forwarded port, another device at home, or a private network with nothing open.
 
 ### 1. The relay, the easy way
 
