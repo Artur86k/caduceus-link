@@ -1,18 +1,18 @@
 # Caduceus Link
 
-Talk to the AI agent on your own computer from your phone, anywhere: text, pictures, files and hands-free voice. Nothing of the conversation can be read outside your phone and your PC.
+Chat with [Hermes Agent](https://github.com/NousResearch/hermes-agent) on your Windows or Linux PC from an Android phone. Send files, search a conversation, or talk hands-free with a local voice.
 
-Caduceus Link is a private link between an Android phone and [Hermes Agent](https://github.com/NousResearch/hermes-agent) running on a home PC. It has three parts, and you run all three yourself:
+**[Download Caduceus Link 0.1.18](https://github.com/Artur86k/caduceus-link/releases/latest)** · [Setup guide](docs/SETUP.md) · [Choose a relay](docs/RELAY.md)
+
+The phone and PC encrypt their connection end to end. You control the relay that carries the traffic. It can run inside Desktop, so you can use a home connection or a private VPN without renting a server. Hermes can still send data to any external model, tool or speech service you configure.
 
 | Part | Runs on | What it is |
 |---|---|---|
 | **Caduceus Link** | Android phone, Android 8 or newer | Chat, pictures, files, voice conversation, notifications |
 | **Caduceus Link Desktop** | the PC that runs Hermes | A small program in the system tray. It admits paired phones and passes their requests to Hermes |
-| **Caduceus Link Relay** | a small server with a public address | Introduces phone and PC and forwards sealed bytes between them. It cannot read them |
+| **Caduceus Link Relay** | Inside Desktop or on a separate server | Connects the phone and PC and forwards encrypted traffic |
 
-There are no accounts, no passwords and no service of ours in between. The only server is your own.
-
-> **State.** This is version 0.1.17, an early one. It is used daily by its author on one PC, one relay and a handful of phones. Ready-made programs are on the [Releases](../../releases) page, and everything can be built from this source. Expect rough edges.
+**New in 0.1.18** · Open **⋮ → Find in chat** to jump to a message in the current conversation. Preview local voices by language on Android and Desktop. Check a relay address from your phone before saving it. Existing server setups continue to work.
 
 ---
 
@@ -65,9 +65,9 @@ flowchart LR
     C -. "end-to-end encrypted session" .-> A
 ```
 
-A phone on a mobile network cannot reach a PC behind a home router, and the PC should not be open to the internet. So both sides dial **out** to a small relay that you control. The relay checks who is who, connects the two and copies bytes. The phone and the PC then set up their own encrypted session **through** it, with keys the relay never holds.
+The diagram shows a separate relay server. Both devices connect out to it. When Desktop hosts the relay, the PC connects over loopback and the phone uses the address you provide. For public access, forward one TCP port to the PC. A private LAN or VPN needs no public port forward. See [the network options and their limits](docs/RELAY.md).
 
-Caduceus Link talks to Hermes and to nothing else. Any model and any model server that Hermes can use will work. It was developed with a local model on the PC, and it works the same with a cloud model set up in Hermes.
+Hermes can use a local model on the PC or a cloud provider you choose.
 
 The same picture as one column, from the model down to the screen:
 
@@ -99,6 +99,7 @@ sequenceDiagram
 ## What the app can do
 
 - **Chat with Hermes** as at the PC: streamed answers, the model's reasoning, tool activity, approvals and questions from Hermes.
+- **Search the current chat.** Tap **⋮** on a message to copy, share or find text. Choose a matching snippet to jump to that message.
 - **Send pictures and files.** Pictures are shrunk on the phone. Text files, PDFs and anything else go to Hermes as attachments, up to 100 MB each.
 - **Receive pictures and audio** that Hermes produced, and save them on the phone.
 - **Talk hands-free.** The phone hears when you start and stop speaking, the PC turns speech into text, and the answer is read aloud while it is still being written. You can interrupt by voice.
@@ -128,8 +129,8 @@ Caduceus Link Desktop on the PC:
 
 - Shows the state of the link and of Hermes, and starts Hermes's background part when it is not running.
 - Pairs a phone with a QR code, lists paired phones, renames and removes them.
-- Installs or updates the relay on your server over SSH, or shows the steps to do it by hand.
-- Can read answers aloud with a voice made on the PC ([Piper](https://github.com/OHF-Voice/piper1-gpl), optional, not included).
+- Runs the relay on this PC or installs and updates a separate Linux relay over SSH.
+- Reads replies aloud with optional [Piper](https://github.com/OHF-Voice/piper1-gpl) or [OmniVoice on Windows](docs/DESKTOP.md#omnivoice-on-windows). Voice models and recordings are installed separately.
 - Loads the local model as soon as you open the app on the phone, so the first answer does not wait for it.
 - Checks for a newer version when you press the button under **Log and about**. It asks GitHub only then, and opens the download page in your browser.
 
@@ -214,7 +215,7 @@ The clean and temporary kinds need a second Hermes profile named `clean`. You cr
 ```mermaid
 flowchart LR
     T["A piece of the answer"] --> L{"Voice made on the PC<br/>has this language?"}
-    L -- yes --> PCV["Piper on the PC<br/>0.2 to 0.6 s a piece"]
+    L -- yes --> PCV["Piper or OmniVoice on the PC"]
     L -- no --> I{"Voice from the internet<br/>allowed by you?"}
     I -- yes --> HV["Hermes's speech service"]
     I -- no --> PV["Phone's own offline voice"]
@@ -235,7 +236,7 @@ flowchart LR
 | **PC** | Windows 10 or 11, or Linux with a desktop (tried on Ubuntu 24.04), with [Hermes Agent](https://github.com/NousResearch/hermes-agent) installed and working: it answers you in its own window before you add the phone. Tested with Hermes 0.23. The program's window needs Microsoft Edge WebView2 on Windows, which Windows 11 has and Windows 10 gets with Edge, and a Chromium-type browser on Linux |
 | **Server** | Any small Linux server with a public address and one free TCP port (default 47900). The relay is a single file and uses a few megabytes of memory. No server? With a public address at home, or a private network of your own, the PC can carry the relay itself: [docs/RELAY.md](docs/RELAY.md) |
 | **Phone** | Android 8 or newer |
-| **Optional** | Python 3.10 or newer with Piper, and `ffmpeg`, for [the voice made on the PC](#5-optional-the-voice-made-on-the-pc) |
+| **Optional** | Python with [Piper](#5-optional-the-voice-made-on-the-pc) or [OmniVoice](docs/DESKTOP.md#omnivoice-on-windows) and `ffmpeg` for compressed speech |
 | **To build** | Go 1.24 or newer. For the app also: JDK 17, the Android SDK (platform 36) and the Android NDK |
 
 Caduceus Link Desktop runs on Windows and on Linux desktops. The agent without a window, `caduceus agent run`, is plain Go and also builds on macOS, where it has not been run.
@@ -253,7 +254,7 @@ The [Releases](../../releases) page has these files. `VERSION` stands for the nu
 | `caduceus-link-desktop-VERSION-linux-amd64.tar.gz`, `...-arm64.tar.gz` | A Linux PC of any other kind: the same files, unpacked by hand |
 | `caduceus-link-VERSION-android-arm64.apk` | The phone |
 | `caduceus-link-relay-VERSION-linux-amd64`, `...-linux-arm64` | The server, only when you install the relay by hand and without the zip |
-| `caduceus-VERSION-windows-x64.exe` | Not needed for normal use. The command line for Windows, run from a terminal: the PC side without a window, the relay, and a test client that plays the phone. From the release after 0.1.17 it is named `caduceus-link-cli-VERSION-windows-x64.exe` |
+| `caduceus-link-cli-VERSION-windows-x64.exe` | Windows command line for the agent, relay and test client. Choose the Windows ZIP for the desktop app. |
 | `SHA256SUMS.txt` | Checksums of all of them |
 
 **On the PC**
@@ -358,7 +359,11 @@ sequenceDiagram
 
 The relay does not have to be on a rented server. [docs/RELAY.md](docs/RELAY.md) lists the variants: a server, the PC itself with one forwarded port, another device at home, or a private network with nothing open.
 
-### 1. The relay, the easy way
+### 1. Choose where to run the relay
+
+**On this PC** · Choose **Run the relay on this PC (no server)**. Enter the address your phone can reach and the TCP port. Desktop handles the invite and local connection. For home internet access, configure the router and firewall yourself. Ordinary IPv4 forwarding will fail behind carrier-grade NAT. See [the connection checks](docs/RELAY.md#b-the-relay-on-the-pc-with-a-fixed-public-address).
+
+**On a Linux server**
 
 Start `caduceus-desktop.exe` on the PC. The window asks how to connect this PC to a relay. Choose **Install the relay on my server for me**, and give the server's address and an SSH login: root, or a user that may use `sudo` without a password. A password or a key file both work. Caduceus Link Desktop shows what it found and what it will do, then copies the relay over SSH, installs it as a service and registers this PC. The password is used once and never stored.
 
@@ -507,7 +512,8 @@ flowchart TB
 - Voice interruption needs a phone that removes its own echo. Others fall back to tapping.
 - Words spoken over Hermes's voice are often misheard. An interruption stops Hermes reliably; a whole sentence spoken over it may not be understood.
 - Recognition quality depends on the Whisper model chosen in Hermes.
-- Piper and its voices have to be put in place by hand for now.
+- Local speech engines and voice profiles need a separate installation. The Windows OmniVoice loader requires a compatible NVIDIA GPU.
+- Desktop relay hosting has been tested over loopback. Mobile data through a real router, dynamic DNS changes and private VPN routing still need field testing.
 - The model of a chat is fixed once the chat has begun.
 - With several PCs paired, the app is connected to one at a time. A task still running on another PC goes on, but the phone is not told when it ends.
 - The relay learns which IDs talk and when. It cannot read content.

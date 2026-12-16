@@ -79,7 +79,12 @@ func SetVoice(store *Store, on *bool, lang, name string) error {
 		if on != nil {
 			c.Voice.On = *on
 		}
-		if lang != "" {
+		if lang != "" && omniName.MatchString(name) {
+			if c.Voice.OmniVoices == nil {
+				c.Voice.OmniVoices = map[string]string{}
+			}
+			c.Voice.OmniVoices[lang] = name
+		} else if lang != "" {
 			if c.Voice.Voices == nil {
 				c.Voice.Voices = map[string]string{}
 			}

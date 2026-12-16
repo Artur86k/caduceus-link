@@ -2,7 +2,7 @@
 
 The [README](../README.md) tells you how to install the three parts of Caduceus Link. This guide covers everything around them as well: the language model, Hermes Agent and the settings that make the parts work together. Follow it from top to bottom on a PC that has none of it yet. Every step ends with a check, so you know it works before you go on.
 
-It describes version 0.1.17 and was tried with Hermes Agent 0.23 on Windows 10 and on Ubuntu 24.04.
+This walkthrough uses a separate Linux relay and was tested with Hermes Agent 0.23 on Windows 10 and Ubuntu 24.04. In Caduceus Link 0.1.18 you can also choose **Run the relay on this PC (no server)** and follow the [Desktop hosting steps](RELAY.md#b-the-relay-on-the-pc-with-a-fixed-public-address) in place of server installation.
 
 ## What you end up with
 

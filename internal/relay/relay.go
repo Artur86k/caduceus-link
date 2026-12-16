@@ -5,6 +5,7 @@
 package relay
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -178,6 +179,13 @@ func (r *Relay) AgentIDs() []string {
 
 // Serve accepts connections until the listener is closed.
 func (r *Relay) Serve(ln net.Listener) error {
+	return r.ServeContext(context.Background(), ln)
+}
+
+// ServeContext closes accepted sessions as well as the listener on Desktop shutdown.
+func (r *Relay) ServeContext(ctx context.Context, ln net.Listener) error {
+	stop := context.AfterFunc(ctx, func() { ln.Close() })
+	defer stop()
 	for {
 		c, err := ln.Accept()
 		if err != nil {
@@ -186,6 +194,8 @@ func (r *Relay) Serve(ln net.Listener) error {
 		select {
 		case r.slots <- struct{}{}:
 			go func() {
+				stopConn := context.AfterFunc(ctx, func() { c.Close() })
+				defer stopConn()
 				defer func() { <-r.slots }()
 				r.handle(c)
 			}()

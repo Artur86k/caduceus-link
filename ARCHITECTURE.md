@@ -1,10 +1,10 @@
 # Caduceus Link: structure of the system
 
-Caduceus Link lets you talk to an AI agent that runs on your own computer from your phone, anywhere, with text, pictures and voice. Nothing of the conversation is readable outside your phone and your PC.
+Caduceus Link connects an Android phone to Hermes on a PC. The phone and PC encrypt traffic end to end through a relay. Hermes may use local or external services according to its configuration.
 
 This document describes every layer, from the language model on the PC to the app on the phone, and how they fit together. It is written for people who want to run, review or change the software.
 
-Version described: 0.1.17.
+Version 0.1.18 supports both an independent relay and a relay hosted inside Desktop. The server diagrams below show the first arrangement. With the embedded relay, Desktop connects to the listener over loopback while phones use the advertised address. See [relay options](docs/RELAY.md).
 
 ---
 

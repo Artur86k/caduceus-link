@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -66,7 +67,14 @@ type VoiceRef struct {
 	On bool `json:"on,omitempty"`
 	// Voices names the voice for a language, "ru" or "en". A language without a choice gets the
 	// first voice found for it.
-	Voices map[string]string `json:"voices,omitempty"`
+	Voices     map[string]string `json:"voices,omitempty"`
+	OmniVoices map[string]string `json:"omnivoice,omitempty"`
+}
+
+var omniName = regexp.MustCompile(`^(en_US|uk_UA|de_DE|fr_FR|es_ES|ru_RU|zh_CN)-[a-zA-Z0-9_]{1,32}-OmniVoice$`)
+
+func (ref VoiceRef) Selected(lang string, names []string) string {
+	return pick(lang, ref, names)
 }
 
 // VoiceDir is where the local voice lives for an agent whose settings are in dir.
@@ -75,6 +83,25 @@ func VoiceDir(dir string) string { return filepath.Join(dir, "voice") }
 // VoicesInstalled returns the Python that runs the voice and the names of the voices found.
 // Without both there is no local voice.
 func VoicesInstalled(dir string) (python string, names []string) {
+	if root := os.Getenv("CADUCEUS_OMNIVOICE"); filepath.IsAbs(root) {
+		py := filepath.Join(root, ".venv-omni-gpu", "Scripts", "python.exe")
+		if _, err := os.Stat(py); err == nil {
+			folder := filepath.Join(root, "omni-voices")
+			files, _ := os.ReadDir(folder)
+			for _, f := range files {
+				n, ok := strings.CutSuffix(f.Name(), ".wav")
+				if !ok || f.IsDir() || !omniName.MatchString(n) {
+					continue
+				}
+				if info, err := os.Stat(filepath.Join(folder, n+".txt")); err == nil && info.Size() > 0 && !info.IsDir() {
+					names = append(names, n)
+				}
+			}
+			// Default for ambiguous first fragments is English.
+			sort.SliceStable(names, func(i, j int) bool { return VoiceLanguage(names[i]) == "en" && VoiceLanguage(names[j]) != "en" })
+			return py, names
+		}
+	}
 	python = filepath.Join(dir, "venv", "bin", "python")
 	if runtime.GOOS == "windows" {
 		python = filepath.Join(dir, "venv", "Scripts", "python.exe")
@@ -124,9 +151,13 @@ func pick(lang string, ref VoiceRef, names []string) string {
 	if lang == "" || lang == "?" {
 		return ""
 	}
-	if want := ref.Voices[lang]; want != "" {
+	want := ref.Voices[lang]
+	if len(names) > 0 && omniName.MatchString(names[0]) {
+		want = ref.OmniVoices[lang]
+	}
+	if want != "" {
 		for _, n := range names {
-			if n == want {
+			if n == want && VoiceLanguage(n) == lang {
 				return n
 			}
 		}
@@ -215,7 +246,16 @@ func (v *voiceBox) readLocked(wait time.Duration) (voiceLine, []byte, error) {
 }
 
 func (v *voiceBox) startLocked(python string) error {
+	// A standalone OmniVoice setup has no Piper installation to create this folder.
+	if err := os.MkdirAll(v.dir, 0700); err != nil {
+		return err
+	}
 	script := filepath.Join(v.dir, "worker.py")
+	wait := voiceWait
+	if strings.Contains(python, ".venv-omni-gpu") {
+		script = filepath.Join(v.dir, "worker-omni.py")
+		wait = 120 * time.Second // only the initial CUDA load, never a spoken turn
+	}
 	if old, err := os.ReadFile(script); err != nil || !bytes.Equal(old, voiceWorker) {
 		if err := os.WriteFile(script, voiceWorker, 0o600); err != nil {
 			return err
@@ -237,7 +277,7 @@ func (v *voiceBox) startLocked(python string) error {
 		return errors.New("cannot start the local voice: " + err.Error())
 	}
 	v.proc, v.stdin, v.out = cmd, stdin, bufio.NewReaderSize(stdout, 256<<10)
-	hello, _, err := v.readLocked(voiceWait)
+	hello, _, err := v.readLocked(wait)
 	if err == nil && hello.Type != "hello" {
 		err = errors.New("unexpected first line from the local voice")
 	}
@@ -309,16 +349,39 @@ var (
 // say makes the sound for a piece of text: the name of the voice, the sound packed for sending
 // and its kind.
 func (v *voiceBox) say(text string) (name string, sound []byte, mime string, err error) {
+	return v.sayWithProfiles(text, nil, "")
+}
+
+func (v *voiceBox) sayWithProfiles(text string, profiles map[string]string, preview string) (name string, sound []byte, mime string, err error) {
 	ref := v.cfg()
 	python, names := VoicesInstalled(v.dir)
 	if !ref.On || python == "" || len(names) == 0 {
 		return "", nil, "", errVoiceOff
 	}
-	parts, lang := v.plan(text, ref, names)
-	if len(parts) == 0 {
-		return "", nil, "", errNotLocal
+	// Never modify the PC configuration or accept a path supplied by a phone.
+	var parts []part
+	var lang string
+	if preview != "" {
+		for _, n := range names {
+			if n == preview && omniName.MatchString(n) {
+				name = n
+				break
+			}
+		}
+		if name == "" {
+			return "", nil, "", errNotLocal
+		}
+		parts = []part{{Voice: name, Text: text}}
+	} else {
+		if len(profiles) > 0 {
+			ref.OmniVoices = phoneVoices(ref, profiles, names)
+		}
+		parts, lang = v.plan(text, ref, names)
+		if len(parts) == 0 {
+			return "", nil, "", errNotLocal
+		}
+		name = pick(lang, ref, names)
 	}
-	name = pick(lang, ref, names)
 	ask := map[string]any{"voice": parts[0].Voice, "text": parts[0].Text}
 	if len(parts) > 1 {
 		ask = map[string]any{"parts": parts}
@@ -336,7 +399,9 @@ func (v *voiceBox) say(text string) (name string, sound []byte, mime string, err
 		v.mu.Unlock()
 		return "", nil, "", err
 	}
-	v.last = lang
+	if preview == "" {
+		v.last = lang
+	}
 	ffmpeg := v.ffmpegLocked()
 	v.mu.Unlock()
 	if ffmpeg != "" {
@@ -345,6 +410,20 @@ func (v *voiceBox) say(text string) (name string, sound []byte, mime string, err
 		}
 	}
 	return name, wavOf(raw, hl.Rate), "audio/wav", nil
+}
+
+func phoneVoices(ref VoiceRef, profiles map[string]string, names []string) map[string]string {
+	selected := make(map[string]string)
+	for lang, n := range ref.OmniVoices {
+		selected[lang] = n
+	}
+	for _, n := range names {
+		lang := VoiceLanguage(n)
+		if omniName.MatchString(n) && profiles[lang] == n {
+			selected[lang] = n
+		}
+	}
+	return selected
 }
 
 func (v *voiceBox) ffmpegLocked() string {
@@ -405,13 +484,15 @@ func (p *hermesProxy) speakLocally(r *http.Request) (reply map[string]string, no
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	r.Body.Close()
 	var in struct {
-		Text string `json:"text"`
+		Text     string            `json:"text"`
+		Profiles map[string]string `json:"profiles"`
+		Preview  string            `json:"preview"`
 	}
 	if err != nil || json.Unmarshal(body, &in) != nil || strings.TrimSpace(in.Text) == "" {
 		return nil, "empty"
 	}
 	began := time.Now()
-	name, sound, mime, err := p.voice.say(in.Text)
+	name, sound, mime, err := p.voice.sayWithProfiles(in.Text, in.Profiles, in.Preview)
 	switch {
 	case err == errVoiceOff:
 		return nil, "off"
@@ -434,14 +515,26 @@ func (p *hermesProxy) speakLocally(r *http.Request) (reply map[string]string, no
 // voiceState is what a phone is told about the local voice.
 func (p *hermesProxy) voiceState() map[string]any {
 	on, languages := false, []string{}
+	profiles := map[string][]string{}
+	chosen := map[string]string{}
 	if p.voice != nil {
 		python, names := VoicesInstalled(p.voice.dir)
-		on = p.voice.cfg().On && python != "" && len(names) > 0
+		ref := p.voice.cfg()
+		on = ref.On && python != "" && len(names) > 0
 		if on {
 			languages = VoiceLanguages(names)
+			for _, n := range names {
+				if omniName.MatchString(n) {
+					lang := VoiceLanguage(n)
+					profiles[lang] = append(profiles[lang], n)
+				}
+			}
+			for lang, list := range profiles {
+				chosen[lang] = pick(lang, ref, list)
+			}
 		}
 	}
-	return map[string]any{"on": on, "languages": languages}
+	return map[string]any{"on": on, "languages": languages, "profiles": profiles, "chosen": chosen}
 }
 
 func (p *hermesProxy) handleVoiceState(w http.ResponseWriter, _ *http.Request) {
@@ -483,7 +576,18 @@ func (p *hermesProxy) handleDirectSpeak(w http.ResponseWriter, r *http.Request) 
 
 // VoiceSample makes a short piece of speech with one voice, for the window where a voice is chosen.
 func VoiceSample(dir, name, text string) ([]byte, error) {
-	python, names := VoicesInstalled(dir)
+	v := newVoiceBox(dir, func() VoiceRef { return VoiceRef{On: true} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	defer v.stop()
+	return v.sample(name, text)
+}
+
+// Preview through the live worker. A second model would exhaust GPU memory.
+func (a *Agent) VoiceSample(name, text string) ([]byte, error) {
+	return a.hermesProxyFor().voice.sample(name, text)
+}
+
+func (v *voiceBox) sample(name, text string) ([]byte, error) {
+	python, names := VoicesInstalled(v.dir)
 	found := false
 	for _, n := range names {
 		found = found || n == name
@@ -491,8 +595,6 @@ func VoiceSample(dir, name, text string) ([]byte, error) {
 	if python == "" || !found {
 		return nil, errors.New("this voice is not installed")
 	}
-	v := newVoiceBox(dir, func() VoiceRef { return VoiceRef{On: true} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	defer v.stop()
 	v.mu.Lock()
 	hl, raw, err := v.askLocked(python, map[string]any{"voice": name, "text": text})
 	v.mu.Unlock()

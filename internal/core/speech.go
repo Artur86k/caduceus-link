@@ -534,11 +534,28 @@ func (c *Core) hermesSpeech(body []byte) ([]byte, error) {
 	return answer, err
 }
 
+func (c *Core) SetVoiceProfiles(profiles map[string]string) {
+	c.mu.Lock()
+	c.voiceProfiles = profiles
+	c.mu.Unlock()
+}
+
 // localSpeech asks the voice made on the PC for speech. It returns nil without an error when
 // the PC has no voice for the text.
 func (c *Core) localSpeech(body []byte) ([]byte, error) {
 	if on, _ := c.LocalVoice(); !on {
 		return nil, nil
+	}
+	c.mu.Lock()
+	profiles := c.voiceProfiles
+	c.mu.Unlock()
+	if len(profiles) > 0 {
+		var payload map[string]any
+		if err := json.Unmarshal(body, &payload); err != nil {
+			return nil, err
+		}
+		payload["profiles"] = profiles
+		body, _ = json.Marshal(payload)
 	}
 	answer, err := c.PostJSON(speakLocalPath, body)
 	if err != nil {

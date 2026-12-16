@@ -42,16 +42,18 @@ cp deploy/caduceus-relay.service "$OUT/desktop/relay/"
 echo "== programs for Windows"
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -H=windowsgui" -o "$OUT/desktop/caduceus-desktop.exe" ./cmd/caduceus-desktop
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$OUT/caduceus-link-cli-$V-windows-x64.exe" ./cmd/caduceus
-cp LICENSE NOTICE "$OUT/desktop/"
+cp LICENSE NOTICE tools/omni_cuda.py "$OUT/desktop/"
 cat > "$OUT/desktop/README.txt" <<EOF
 Caduceus Link Desktop $V
 
 The PC side of Caduceus Link: it lets your paired phones reach Hermes Agent on this PC.
 
 1. Keep this folder in a place that stays, with the folder "relay" next to caduceus-desktop.exe.
-2. Start caduceus-desktop.exe. Windows may warn about a program it does not know:
-   choose "More info", then "Run anyway".
-3. The window leads you through connecting this PC to your relay and pairing a phone.
+2. Start caduceus-desktop.exe. Choose an existing relay, set up a Linux server, or run the relay on this PC.
+3. Use Phones to pair the Android app.
+
+The optional omni_cuda.py loader is for local OmniVoice installations on Windows.
+See https://github.com/Artur86k/caduceus-link/blob/main/docs/DESKTOP.md for setup.
 
 relay\\    the relay for Linux servers (x86-64 and ARM64) and its service file.
           Caduceus Link Desktop installs it on your server for you, or you copy it by hand.
@@ -59,7 +61,7 @@ relay\\    the relay for Linux servers (x86-64 and ARM64) and its service file.
 Settings, this PC's key and the paired phones are kept in %AppData%\\caduceus.
 Full instructions, the source and the licence: https://github.com/Artur86k/caduceus-link
 EOF
-( cd "$OUT/desktop" && python -I -m zipfile -c "../caduceus-link-desktop-$V-windows-x64.zip" caduceus-desktop.exe relay README.txt LICENSE NOTICE )
+( cd "$OUT/desktop" && python -I -m zipfile -c "../caduceus-link-desktop-$V-windows-x64.zip" caduceus-desktop.exe relay omni_cuda.py README.txt LICENSE NOTICE )
 
 echo "== Caduceus Link Desktop for Linux"
 for arch in amd64 arm64; do
@@ -92,6 +94,7 @@ if [ "$1" != "--no-app" ]; then
 fi
 
 rm -rf "$OUT/desktop"
+sed "s/VERSION/$V/g" tools/release-files.md > "$OUT/RELEASE-NOTES.md"
 ( cd "$OUT" && sha256sum * > SHA256SUMS.txt )
 echo "== done"
 ls -l "$OUT"

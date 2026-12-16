@@ -2,7 +2,7 @@
 
 The relay is the meeting point of the phone and the PC. Both dial out to it, and it passes sealed bytes between them without being able to read them. It is one small program and needs one thing: an address that the phone can reach from wherever it is.
 
-A rented server is the usual place for it, but not the only one. This page lists the variants, what each needs and what each costs you. It describes version 0.1.17.
+You can run the relay inside Desktop or on a separate server. This page covers both options and the network access each one needs.
 
 ```mermaid
 flowchart TD
@@ -57,9 +57,24 @@ flowchart LR
     Router --> Relay
 ```
 
-Desktop has no button for this yet, so the relay is started by hand, once.
+### Using the relay built into Desktop
 
-1. **Get the command-line program.** From the [Releases](../../../releases) page take `caduceus-VERSION-windows-x64.exe` (from the release after 0.1.17 it is named `caduceus-link-cli-VERSION-windows-x64.exe`). Put it into a folder that stays and name it `caduceus.exe`. On Linux the program `caduceus` comes with the Desktop package.
+1. On first setup, choose **Run the relay on this PC (no server)**. Enter the public IP address or a DNS name, the TCP port (default 47900) and your PC name. Select **Start relay and connect**. Desktop creates the invite and connects locally. This works without router loopback or a change to the PC's `hosts` file.
+2. For access from the internet, reserve the PC's LAN address on the router. Forward just that TCP port to the same port on this PC. Allow Desktop through Windows Firewall if prompted. Only the relay listens on the forwarded port. Devices need an active pairing code or an existing pairing to reach the PC. Desktop does not change the router or the firewall.
+3. Use **Phones** to pair. If the router cannot loop back to its public address, use mobile data for pairing. The **Setup check** shows whether the local connection works. Keep Desktop running and the link active.
+4. On the paired phone, turn off Wi-Fi and VPN, enable mobile data, then open **Settings → PCs → Relay address → Test connection**. A fresh connection checks both the relay key and the PC key. Check the network named in the result. A test on home Wi-Fi only confirms access from there.
+
+For a DNS error, check the name and current IP. For a refusal, check the port and that Desktop is running. A timeout alone cannot distinguish a missing forward, a firewall rule or carrier-grade NAT. Check the forwarding target and firewall, then ask the provider whether you have a public IPv4 address. Ordinary IPv4 forwarding will not work behind carrier-grade NAT. Consider a private VPN or variant A.
+
+In **Relay → Mobile data test failed?**, enter the router's WAN IPv4 address and the result of a home Wi-Fi test. To run that test, temporarily enter the PC's LAN address and port in the phone's **Relay address** field and tap **Test connection**. Leave the saved address unchanged. Desktop uses these details locally to flag likely carrier-grade NAT, an upstream router, an address mismatch or a possible LAN access problem.
+
+Each pairing stores the address. For an address change on the same relay, open **Relay → Address for phones** in Desktop and save the new host. On each connected phone tap **Get from PC** in **Settings → PCs**. If the old address has stopped working, type the new `host:port` there. Tap **Verify and save**. A failed check leaves the saved pairing unchanged. Keep the same port.
+
+### Running a separate relay by hand
+
+The following instructions, including the loopback workaround and separate startup, apply only to the standalone command-line relay.
+
+1. **Get the command-line program.** From the [Releases](../../../releases) page take `caduceus-link-cli-VERSION-windows-x64.exe`. Put it into a folder that stays and name it `caduceus.exe`. On Linux the program `caduceus` comes with the Desktop package.
 
 2. **Start the relay.** Give it a folder of its own for its key:
 
@@ -111,9 +126,7 @@ On Windows, put a file `relay.bat` with the line of step 2 into the Startup fold
 
 Most home connections have a public address that changes from time to time. The phones would lose the PC at each change. A dynamic DNS name solves it: a small service keeps a name pointing at your current address, and many routers can update it by themselves.
 
-Follow variant B and put the name into the invite: `--public home.example.org:47900`.
-
-The name must be in the invite from the start. An invite, and every pairing made with it, holds the address it was made for.
+Follow variant B and enter the dynamic DNS name in Desktop. With the standalone command use `--public home.example.org:47900`. Keep the DNS record updated as your IP changes. Phones can keep the same name.
 
 ---
 
@@ -127,7 +140,7 @@ The router forwards the port to that device, and the rest is variant B or C. The
 
 ## E. Inside a private network, with nothing open
 
-When the phone and the PC are in one private network, the relay needs no public address at all. Run it on the PC as in variant B, without the port forward, and put the PC's address inside that network into the invite.
+When the phone and PC share a private network, choose **Run the relay on this PC (no server)** and use the PC's private IP or VPN name. Skip router forwarding. Restrict inbound access to the intended network in the firewall. Leave that network or VPN active when you run **Test connection**.
 
 | Network | Where the phone reaches the PC |
 |---|---|

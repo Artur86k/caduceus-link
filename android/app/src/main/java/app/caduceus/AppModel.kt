@@ -466,7 +466,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun changeSpeakOnPhone(on: Boolean) {
         speakOnPhone = on
         prefs.edit().putBoolean("speak_on_phone", on).apply()
-        Link.speakMode(speakOnPhone, onlineVoice)
+        applySpeechSettings()
     }
 
     /**
@@ -478,11 +478,42 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun changeOnlineVoice(on: Boolean) {
         onlineVoice = on
         prefs.edit().putBoolean("online_voice", on).apply()
-        Link.speakMode(speakOnPhone, onlineVoice)
+        applySpeechSettings()
     }
 
     /** The voice made on the PC: null until the PC has said, then whether it is on and what it reads. */
     var pcVoice by mutableStateOf<Pair<Boolean, List<String>>?>(null)
+    var pcSpeakers by mutableStateOf<Map<String,List<String>>>(emptyMap())
+        private set
+    var pcDefaults by mutableStateOf<Map<String,String>>(emptyMap())
+        private set
+    private fun savedSpeakers(): Map<String,String> {
+        val saved = JSONObject(prefs.getString(own("local_speakers"), "{}") ?: "{}")
+        return saved.keys().asSequence().associateWith { saved.optString(it) }
+    }
+    var speakers by mutableStateOf(savedSpeakers())
+        private set
+
+    private fun applySpeechSettings() = Link.speakMode(speakOnPhone, onlineVoice, speakers)
+
+    fun selectSpeaker(lang: String, id: String) {
+        if (id.isNotEmpty() && id !in pcSpeakers[lang].orEmpty()) return
+        speakers = if (id.isEmpty()) speakers - lang else speakers + (lang to id)
+        prefs.edit().putString(own("local_speakers"), JSONObject(speakers).toString()).apply()
+        applySpeechSettings()
+    }
+
+    suspend fun previewSpeaker(lang: String, id: String, dest: File) {
+        val pc = pcId
+        val body = JSONObject().put("preview", id).put("text", voiceSample("$lang-"))
+        val reply = Link.post("/caduceus/speak", body)
+        check(reply.optString("voice") == id)
+        val audio = reply.getString("data_url").substringAfter("base64,", "")
+        val bytes = android.util.Base64.decode(audio, android.util.Base64.DEFAULT)
+        check(bytes.isNotEmpty() && pc == pcId && !talkOn && !busy)
+        dest.writeBytes(bytes)
+        playClip(dest)
+    }
     private var streaming = false // the answer in progress is being spoken as it arrives
     private var streamHeard = false // the live speech channel produced sound for it
 
@@ -1400,7 +1431,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         filter = SpeechFilter()
         unspeakableTold = false
         phoneVoices?.let { Link.phoneVoices(it) }
-        Link.speakMode(speakOnPhone, onlineVoice)
+        applySpeechSettings()
         spokenSource.setLength(0)
         Link.speakStart()
         speakFeed(rest)
@@ -1725,6 +1756,26 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     // ---- pairing ----
 
+    suspend fun checkRelay(address: String, save: Boolean): String {
+        check(!pcBusy && !pairBusy && pairing.paired)
+        val pc = pcId
+        pcBusy = true
+        try {
+            // Finish updating both stores even if the user leaves Settings during the check.
+            return kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                val verified = Link.checkRelay(address, save)
+                if (save && pcId == pc) {
+                    pairing = pairing.copy(relay = verified)
+                    pcs = pcs.map { if (it.id == pc) it.copy(relay = verified) else it }
+                    Pcs.save(ctx, pcs)
+                }
+                verified
+            }
+        } finally {
+            pcBusy = false
+        }
+    }
+
     /**
      * Pairs with the PC a code comes from, and goes over to it. The PCs paired before stay as they
      * are. A code of a PC that is paired already replaces that pairing and adds nothing.
@@ -1762,7 +1813,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             runCatching { Link.forget() }
             // What the app kept for that PC goes with it. Chats with the model alone are kept: they live on the phone.
             val e = prefs.edit()
-            for (name in listOf("models_main", "models_clean", "model_pick_main", "model_pick_clean", "temp_chats")) e.remove(own(name, gone))
+            for (name in listOf("models_main", "models_clean", "model_pick_main", "model_pick_clean", "temp_chats", "local_speakers")) e.remove(own(name, gone))
             e.apply()
             if (gone.isNotEmpty()) runCatching { File(ctx.filesDir, "media-$gone").deleteRecursively() }
             Pcs.save(ctx, rest)
@@ -1786,6 +1837,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** What the app holds in memory for the PC in use, read again after the PC changed. */
     private fun readPcState() {
+        speakers = savedSpeakers()
         modelLists = mapOf(false to storedModels(own("models_main")), true to storedModels(own("models_clean")))
         modelsAsked.clear()
         modelsError = null
@@ -1794,6 +1846,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         wakeAsked = 0L
         wakeFor = ""
         pcVoice = null
+        pcSpeakers = emptyMap()
+        pcDefaults = emptyMap()
         pinned = readPins()
         modelStatus = null
         desktopVersion = null
@@ -2379,7 +2433,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             filter = SpeechFilter()
             unspeakableTold = false
             phoneVoices?.let { Link.phoneVoices(it) }
-            Link.speakMode(speakOnPhone, onlineVoice)
+            applySpeechSettings()
             Link.speakStart()
         }
         val epoch = chatEpoch
@@ -3651,7 +3705,20 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 voiceName = it.second
                 speechLanguage = it.third
             }
-            runCatching { Link.localVoice() }.onSuccess { pcVoice = it }
+        }
+        val pc = pcId
+        viewModelScope.launch {
+            val info = runCatching { Link.post("/caduceus/voice", JSONObject()) }.getOrNull()
+            val legacy = if (info == null) runCatching { Link.localVoice() }.getOrNull() else null
+            if (pc != pcId) return@launch
+            val langs = info?.optJSONArray("languages")
+            val codes = List(langs?.length() ?: 0) { langs!!.getString(it) }
+            pcVoice = if (info == null) legacy else info.optBoolean("on") to codes
+            pcSpeakers = codes.associateWith { code ->
+                val names = info?.optJSONObject("profiles")?.optJSONArray(code)
+                List(names?.length() ?: 0) { names!!.getString(it) }
+            }.filterValues { it.isNotEmpty() }
+            pcDefaults = codes.associateWith { info?.optJSONObject("chosen")?.optString(it).orEmpty() }
         }
     }
 
@@ -3851,7 +3918,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         speakingKey = item.key
         viewModelScope.launch {
             try {
-                Link.speakMode(speakOnPhone, onlineVoice)
+                // One-shot speech bypasses the streaming queue. Wait for the selected profile.
+                applySpeechSettings().join()
                 val file = Link.speak(text.take(4000), File(ctx.cacheDir, "speech-${item.key}"))
                 if (speakingKey != item.key) return@launch
                 player = MediaPlayer().apply {

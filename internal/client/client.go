@@ -10,6 +10,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -80,6 +82,47 @@ func DeviceID(c Config) string {
 		return ""
 	}
 	return keys.ID(pub)
+}
+
+// CheckAddress verifies both pinned keys with a fresh connection, even if a
+// previous session is still up. A failed check never replaces the saved route.
+func CheckAddress(ctx context.Context, dir, address string, update bool) (string, error) {
+	c, err := Load(dir)
+	if err != nil {
+		return "", err
+	}
+	if address == "" {
+		address = c.RelayAddr
+	}
+	host, p, err := net.SplitHostPort(strings.TrimSpace(address))
+	if err != nil {
+		return "", errors.New("enter the relay address as host:port")
+	}
+	port, err := strconv.Atoi(p)
+	if err != nil {
+		return "", errors.New("invalid relay port")
+	}
+	addr, err := wire.RelayAddress(host, port)
+	if err != nil {
+		return "", err
+	}
+	previous := c
+	c.RelayAddr = addr
+	s, err := Connect(ctx, c, "")
+	if err != nil {
+		return "", err
+	}
+	s.Close()
+	if update && previous.RelayAddr != addr {
+		current, err := Load(dir)
+		if err != nil || current != previous {
+			return "", errors.New("pairing changed during check")
+		}
+		if err := save(dir, c); err != nil {
+			return "", err
+		}
+	}
+	return addr, nil
 }
 
 // Session is one live encrypted connection to the PC, carrying any number of streams.

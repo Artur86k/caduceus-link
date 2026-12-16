@@ -60,6 +60,14 @@ func TestSpeechStaysOffTheInternetUnasked(t *testing.T) {
 		if on, languages := c.LocalVoice(); !on || len(languages) != 1 {
 			t.Fatalf("the local voice: %v %v", on, languages)
 		}
+		c.SetVoiceProfiles(map[string]string{"en": "en_US-Mira-OmniVoice"})
+		if _, sound := spokenBy(t, c, "How are you today?"); !strings.HasPrefix(sound, "LOCAL:en_US-Mira-OmniVoice") {
+			t.Fatalf("missing phone speaker in streamed reply: %q", sound)
+		}
+		c.SetVoiceProfiles(nil)
+		if _, sound := spokenBy(t, c, "Welcome back to the chat."); !strings.HasPrefix(sound, "LOCAL:Welcome") {
+			t.Fatalf("did not return to desktop default: %q", sound)
+		}
 		if who, sound := spokenBy(t, c, "Hello there, how are you today?"); who != "pc" || !bytes.HasPrefix([]byte(sound), []byte("LOCAL:")) {
 			t.Errorf("English: spoken by %s %q, want the voice of the PC", who, sound)
 		}

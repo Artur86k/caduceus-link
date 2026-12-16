@@ -1,36 +1,36 @@
 # To do
 
-Planned work that is not started. Nothing here is promised for a given release.
+Local development builds. Items marked complete have been implemented. Network checks still needed are listed below.
 
 ## The relay on the PC, set up from Desktop
 
-For people whose home connection has a public address: no server to rent. It works today by hand, as [docs/RELAY.md](docs/RELAY.md) variant B describes. The aim is to make it one choice in Desktop.
+See [docs/RELAY.md](docs/RELAY.md) for Desktop setup, private networks and phone checks.
 
 **In Desktop**
 
-- [ ] A fourth choice on the first screen, next to the three it has: **Run the relay on this PC (no server)**.
-- [ ] Run the relay inside Desktop, so there is no second program to start and no autostart to set up.
-- [ ] Ask for the public address, as a number or a name, and the port.
-- [ ] Make the invite and connect to it without anything to paste.
-- [ ] Connect to the relay on the PC by its local address, so a router without NAT loopback is no obstacle and no `hosts` line is needed.
-- [ ] A field on the **Relay** page to change the address later, for a connection whose address changes, and a way to tell the paired phones the new one.
-- [ ] A line in the Setup check for this arrangement.
+- [x] A fourth choice on the first screen, next to the three it has: **Run the relay on this PC (no server)**.
+- [x] Run the relay inside Desktop, so there is no second program to start and no autostart to set up.
+- [x] Ask for the public address, as a number or a name, and the port.
+- [x] Make the invite and connect to it without anything to paste.
+- [x] Connect to the relay on the PC by its local address, so a router without NAT loopback is no obstacle and no `hosts` line is needed.
+- [x] A field on the **Relay** page to change the address later, for a connection whose address changes, and a way to tell the paired phones the new one.
+- [x] A line in the Setup check for this arrangement.
 
 **The check from outside**
 
-- [ ] Test whether the port is reachable from the internet, and say what is wrong: no port forward, the firewall, or a provider that shares one address among many customers (carrier-grade NAT).
-- [ ] There is no server of ours to connect back from. Let the paired phone do the test over mobile data.
+- [x] Diagnose failed outside access with a mobile connection check, router WAN IPv4 and home Wi-Fi result. A phone timeout alone cannot distinguish the firewall, a missing forward and carrier-grade NAT.
+- [x] There is no server of ours to connect back from. Let the paired phone do the test over mobile data.
 
 **Left to the user, and said so in the window**
 
-- [ ] The port forward on the router. UPnP could do it on some routers, but many have it switched off: not in a first version.
-- [ ] The question Windows Firewall asks when the relay starts to listen.
+- [x] The port forward on the router. UPnP could do it on some routers, but many have it switched off: not in a first version.
+- [x] The question Windows Firewall asks when the relay starts to listen.
 
 **To make clear in the window and in the docs**
 
-- [ ] One port of the home router is open to the internet. Only the relay listens there, and it serves only enrolled devices.
-- [ ] The home address is in every pairing. A dynamic DNS name keeps phones connected when the address changes.
-- [ ] It does not work behind carrier-grade NAT.
+- [x] One port of the home router is open to the internet. Only the relay listens there, and it serves only enrolled devices.
+- [x] The home address is in every pairing. A dynamic DNS name keeps phones connected when the address changes.
+- [x] It does not work behind carrier-grade NAT.
 
 **To test**
 
@@ -40,4 +40,5 @@ For people whose home connection has a public address: no server to rent. It wor
 
 ## Smaller things
 
-- [ ] Rename the command line for Windows to `caduceus-link-cli-VERSION-windows-x64.exe`, and put a "Which file to download" table into the notes of each release. Prepared in `tools/release.sh` and `tools/release-files.md`, in effect from the release after 0.1.17.
+- [x] Rename the command line for Windows to `caduceus-link-cli-VERSION-windows-x64.exe`, and put a "Which file to download" table into the notes of each release. Prepared in `tools/release.sh` and `tools/release-files.md`, in effect from the release after 0.1.17.
+- [x] Provide Copy, Share and Find in chat on user messages and completed answers in Android.

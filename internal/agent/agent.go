@@ -88,17 +88,20 @@ func (a *Agent) ID() string { return keys.ID(a.static.Public) }
 
 // Run keeps the agent connected until ctx is cancelled.
 func (a *Agent) Run(ctx context.Context) error {
+	defer func() {
+		a.mu.Lock()
+		proxy := a.hermes
+		a.mu.Unlock()
+		if proxy != nil {
+			proxy.close()
+		}
+	}()
 	go a.HermesCheck() // starts Hermes when it is not running
 	backoff := time.Second
 	for {
 		start := time.Now()
 		err := a.control(ctx)
 		if ctx.Err() != nil {
-			a.mu.Lock()
-			if a.hermes != nil {
-				a.hermes.close()
-			}
-			a.mu.Unlock()
 			return nil
 		}
 		a.log.Warn("relay link down, will retry", "err", err)
@@ -130,7 +133,20 @@ func (a *Agent) snapshot() Config {
 
 func (a *Agent) dialRelay(ctx context.Context, hello wire.Hello) (*wire.SecureConn, error) {
 	d := net.Dialer{Timeout: dialTimeout}
-	c, err := d.DialContext(ctx, "tcp", a.snapshot().Relay.Addr)
+	ref := a.snapshot().Relay
+	addr := ref.Addr
+	if ref.Embedded != "" {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		loop := "127.0.0.1"
+		if host == "::1" {
+			loop = "::1"
+		}
+		addr = net.JoinHostPort(loop, port)
+	}
+	c, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
 	}
@@ -423,6 +439,7 @@ func (a *Agent) hermesProxyFor() *hermesProxy {
 			cmd = FindHermes()
 		}
 		a.hermes = newHermesProxy(cmd, a.log)
+		a.hermes.relayAddress = func() string { return a.snapshot().Relay.Addr }
 		a.hermes.voice = newVoiceBox(VoiceDir(filepath.Dir(a.store.Path())), func() VoiceRef { return a.snapshot().Voice }, a.log)
 		go a.hermes.voice.warm()
 	}
@@ -467,6 +484,10 @@ func (a *Agent) stream(st *yamux.Stream) {
 
 // Init creates the settings for a new agent from a relay invite.
 func Init(store *Store, invite wire.RelayInvite, name string, services map[string]string) (Config, error) {
+	return InitWithRelay(store, invite, name, services, "")
+}
+
+func InitWithRelay(store *Store, invite wire.RelayInvite, name string, services map[string]string, embedded string) (Config, error) {
 	if _, err := keys.Decode(invite.RelayKey); err != nil {
 		return Config{}, errors.New("invite: bad relay key")
 	}
@@ -481,7 +502,7 @@ func Init(store *Store, invite wire.RelayInvite, name string, services map[strin
 		Private:  keys.Encode(kp.Private),
 		Public:   keys.Encode(kp.Public),
 		Name:     name,
-		Relay:    RelayRef{Addr: invite.Addr, Key: invite.RelayKey, Enroll: invite.Enroll},
+		Relay:    RelayRef{Addr: invite.Addr, Key: invite.RelayKey, Enroll: invite.Enroll, Embedded: embedded},
 		Services: services,
 		Phones:   []Phone{},
 	}

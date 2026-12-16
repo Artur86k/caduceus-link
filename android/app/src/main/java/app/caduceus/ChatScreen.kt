@@ -212,8 +212,15 @@ private fun ChatBody(model: AppModel, listOpen: Boolean, onSessions: () -> Unit,
     androidx.activity.compose.BackHandler(enabled = !listOpen, onBack = onSessions)
     val link by Link.state.collectAsState()
     val list = rememberLazyListState()
+    val jumpScope = androidx.compose.runtime.rememberCoroutineScope()
+    var finding by remember(model.sessionId) { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     var follow by remember { mutableStateOf(true) }
+    if (finding) FindInChat(model.items, dismiss = { finding = false }) { index ->
+        finding = false
+        follow = false
+        jumpScope.launch { list.scrollToItem(index) }
+    }
     var zoomed by remember { mutableStateOf<File?>(null) }
     val density = LocalDensity.current
     var topPx by remember { mutableStateOf(0) }
@@ -288,7 +295,7 @@ private fun ChatBody(model: AppModel, listOpen: Boolean, onSessions: () -> Unit,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(model.items, key = { it.key }) { item ->
-                ItemView(item, model, edit = item.key == redoKey, again = item.key == redoAnswer, onZoom = { zoomed = it })
+                ItemView(item, model, edit = item.key == redoKey, again = item.key == redoAnswer, onZoom = { zoomed = it }, onFind = { finding = true })
             }
             item(key = "footer") { Footer(model) }
         }
@@ -767,10 +774,10 @@ private fun Footer(model: AppModel) {
 }
 
 @Composable
-private fun ItemView(item: Item, model: AppModel, edit: Boolean, again: Boolean, onZoom: (File) -> Unit) {
+private fun ItemView(item: Item, model: AppModel, edit: Boolean, again: Boolean, onZoom: (File) -> Unit, onFind: () -> Unit) {
     when (item) {
-        is UserItem -> UserBubble(item, model.showTimes, onZoom, if (edit) ({ changed -> model.redo(changed) }) else null)
-        is AssistantItem -> AssistantBlock(item, model, again, onZoom)
+        is UserItem -> UserBubble(item, model.showTimes, onZoom, onFind, if (edit) ({ changed -> model.redo(changed) }) else null)
+        is AssistantItem -> AssistantBlock(item, model, again, onZoom, onFind)
         is ToolItem -> ToolRow(item, model.showTimes)
         is ApprovalItem -> ApprovalCard(item, model)
         is QuestionItem -> QuestionCard(item, model)
@@ -797,7 +804,7 @@ private fun Picture(file: File, modifier: Modifier, onClick: (() -> Unit)? = nul
 }
 
 @Composable
-private fun UserBubble(item: UserItem, showTimes: Boolean, onZoom: (File) -> Unit, onChange: ((String) -> Unit)? = null) {
+private fun UserBubble(item: UserItem, showTimes: Boolean, onZoom: (File) -> Unit, onFind: () -> Unit, onChange: ((String) -> Unit)? = null) {
     var changing by remember(item.key) { mutableStateOf(false) }
     if (changing && onChange != null) {
         var words by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(item.text, androidx.compose.ui.text.TextRange(item.text.length))) }
@@ -840,10 +847,11 @@ private fun UserBubble(item: UserItem, showTimes: Boolean, onZoom: (File) -> Uni
                 }
             }
             val sent = if (showTimes && item.at > 0) clock(item.at) else ""
-            if (item.voice || sent.isNotEmpty() || onChange != null) {
+            if (item.voice || sent.isNotEmpty() || onChange != null || item.text.isNotBlank()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (item.voice || sent.isNotEmpty()) TimeNote(listOf(if (item.voice) tr("spoken") else "", sent).filter { it.isNotEmpty() }.joinToString("  ·  "))
                     if (onChange != null) SmallAction(rememberVectorPainter(Icons.Filled.Edit), tr("Change this message and ask again")) { changing = true }
+                    if (item.text.isNotBlank()) MessageActions(item.text, onFind)
                 }
             }
         }
@@ -955,7 +963,7 @@ private fun PageView(file: File, modifier: Modifier, onHeight: (Int) -> Unit = {
 }
 
 @Composable
-private fun AssistantBlock(item: AssistantItem, model: AppModel, again: Boolean, onZoom: (File) -> Unit) {
+private fun AssistantBlock(item: AssistantItem, model: AppModel, again: Boolean, onZoom: (File) -> Unit, onFind: () -> Unit) {
     val shown = remember(item.text) { withoutMediaLines(item.text) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (item.thinking.isNotBlank()) Thinking(item, shown.isBlank())
@@ -1016,6 +1024,7 @@ private fun AssistantBlock(item: AssistantItem, model: AppModel, again: Boolean,
                     if (speaking) tr("Stop reading") else tr("Read aloud"),
                 ) { model.speak(item) }
                 SmallAction(painterResource(R.drawable.ic_copy), tr("Copy the answer")) { copyOut(context, shown) }
+                MessageActions(shown, onFind)
                 if (again) SmallAction(rememberVectorPainter(Icons.Filled.Refresh), tr("Answer again")) { model.redo() }
                 if (model.showTimes && item.at > 0) {
                     TimeNote(

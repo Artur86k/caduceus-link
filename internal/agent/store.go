@@ -35,9 +35,10 @@ type Config struct {
 
 // RelayRef says where the relay is and which key it must prove.
 type RelayRef struct {
-	Addr   string `json:"addr"`
-	Key    string `json:"key"`
-	Enroll string `json:"enroll,omitempty"` // removed after the first successful registration
+	Embedded string `json:"embedded,omitempty"` // local relay identity directory, relative to Desktop
+	Addr     string `json:"addr"`
+	Key      string `json:"key"`
+	Enroll   string `json:"enroll,omitempty"` // removed after the first successful registration
 }
 
 // Phone is one paired device.

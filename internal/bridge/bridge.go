@@ -22,7 +22,7 @@ import (
 )
 
 // Version of the link code inside the app.
-const Version = "0.1.17"
+const Version = "0.1.18"
 
 // maxQueued bounds the events waiting for the app. If the app stops reading, the oldest are dropped.
 const maxQueued = 50000
@@ -272,6 +272,12 @@ func (b *Bridge) Handle(req []byte) []byte {
 	switch r.Op {
 	case "info":
 		return ok(c.Info())
+	case "relay_check":
+		addr, err := c.CheckRelay(r.Text, r.On)
+		if err != nil {
+			return fail(err)
+		}
+		return ok(map[string]string{"address": addr})
 	case "state":
 		st, detail := c.State()
 		return ok(map[string]string{"state": st, "detail": detail})
@@ -332,6 +338,13 @@ func (b *Bridge) Handle(req []byte) []byte {
 		c.Wake(r.Model, r.Direct)
 		return ok(map[string]bool{"asked": true})
 	case "speak_mode":
+		var profiles map[string]string
+		if len(r.Body) > 0 {
+			if err := json.Unmarshal(r.Body, &profiles); err != nil {
+				return fail(err)
+			}
+		}
+		c.SetVoiceProfiles(profiles)
 		c.SetSpeakOnPhone(r.On)
 		c.SetOnlineVoice(r.Online)
 		return ok(map[string]bool{"on_phone": r.On, "online": r.Online})

@@ -142,6 +142,10 @@ object Link {
 
     suspend fun info(): PairingInfo = info(ask(JSONObject().put("op", "info")))
 
+    suspend fun checkRelay(address: String, save: Boolean): String =
+        (ask(JSONObject().put("op", "relay_check").put("text", address).put("on", save)) as JSONObject)
+            .getString("address")
+
     /** Checks a scanned code without using it. Returns the PC name, the relay address and the PC's own short ID. */
     suspend fun describeCode(code: String): Triple<String, String, String> {
         val j = ask(JSONObject().put("op", "describe_code").put("code", code)) as JSONObject
@@ -256,7 +260,11 @@ object Link {
      * made on the PC reads what it can, and the phone the rest. [online]: the user allowed Hermes's
      * voice, which by default is a service on the internet, for what the PC has no voice for.
      */
-    fun speakMode(onPhone: Boolean, online: Boolean) = lane(JSONObject().put("op", "speak_mode").put("on", onPhone).put("online", online))
+    fun speakMode(onPhone: Boolean, online: Boolean, profiles: Map<String, String>) = speechScope.launch {
+        runCatching {
+            request(JSONObject().put("op", "speak_mode").put("on", onPhone).put("online", online).put("body", JSONObject(profiles)))
+        }
+    }
 
     /** Whether the PC has a voice of its own switched on, and the languages it reads. */
     suspend fun localVoice(): Pair<Boolean, List<String>> {

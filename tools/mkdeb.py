@@ -121,8 +121,8 @@ Recommends: zenity, python3-gi, gnome-shell-extension-appindicator
 Suggests: chromium | google-chrome-stable, ffmpeg
 Description: Your phone's private line to Hermes Agent on this PC
  Caduceus Link Desktop lets the phones you have paired reach Hermes Agent on
- this computer, through a relay on a server of your own. Everything between
- phone and PC is sealed end to end; the relay cannot read it.
+ this computer through a relay you run in Desktop or on a separate server.
+ The connection between phone and PC is encrypted end to end.
  .
  The package holds the program with the window (caduceus-desktop), the
  command line (caduceus) and the relay for Linux servers, which the program

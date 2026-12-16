@@ -247,7 +247,8 @@ func newFakeHermes(t *testing.T) *fakeHermes {
 	})
 	mux.HandleFunc("/caduceus/speak", func(rw http.ResponseWriter, r *http.Request) {
 		var p struct {
-			Text string `json:"text"`
+			Text     string            `json:"text"`
+			Profiles map[string]string `json:"profiles"`
 		}
 		json.NewDecoder(r.Body).Decode(&p)
 		for _, ch := range p.Text {
@@ -256,7 +257,7 @@ func newFakeHermes(t *testing.T) *fakeHermes {
 				return
 			}
 		}
-		audio := bytes.Repeat([]byte("LOCAL:"+p.Text), 40)
+		audio := bytes.Repeat([]byte("LOCAL:"+p.Profiles["en"]+p.Text), 40)
 		json.NewEncoder(rw).Encode(map[string]any{"mime_type": "audio/mpeg", "voice": "en_US-test",
 			"data_url": "data:audio/mpeg;base64," + base64.StdEncoding.EncodeToString(audio)})
 	})

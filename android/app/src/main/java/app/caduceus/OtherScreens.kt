@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -380,14 +381,21 @@ private val VOICES = listOf(
 
 @Composable
 private fun PcVoice(model: AppModel) {
-    androidx.compose.runtime.LaunchedEffect(Unit) { model.loadVoice() }
+    androidx.compose.runtime.LaunchedEffect(model.pcId) { model.loadVoice() }
     val voice = model.pcVoice
+    var editing by remember(model.pcId) { mutableStateOf("") }
+    fun language(code: String) = java.util.Locale.forLanguageTag(code).getDisplayLanguage(Lang.locale).ifEmpty { code }
+    fun label(id: String) = id.substringAfter("-").substringBefore("-").replace('_', ' ')
+    fun selected(code: String) = model.speakers[code]?.takeIf { it in model.pcSpeakers[code].orEmpty() }.orEmpty()
+    fun defaultName(code: String) = tr("PC default (%s)", label(model.pcDefaults[code].orEmpty()))
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Text(tr("Voice of the PC"), style = MaterialTheme.typography.bodyLarge)
         Text(
             when {
                 voice == null -> tr("Shown when the phone is connected to the PC.")
                 !voice.first || voice.second.isEmpty() -> tr("The PC has no voice of its own switched on, so this phone's own voice reads the answers. A voice is set up in Caduceus Link Desktop on the PC.")
+                model.speakOnPhone -> tr("Turn off “Speak with the phone's own voice” to use PC voices.")
+                model.pcSpeakers.isNotEmpty() -> tr("Choose a speaker for each language. Your choices apply only to this phone.")
                 else -> tr(
                     "The PC reads these languages aloud itself: %s. Everything else is read by this phone's own voice.",
                     voice.second.joinToString(", ") { code -> java.util.Locale.forLanguageTag(code).getDisplayLanguage(Lang.locale).ifEmpty { code } },
@@ -395,6 +403,68 @@ private fun PcVoice(model: AppModel) {
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        for (code in model.pcSpeakers.keys.sortedBy { language(it) }) {
+            Row(Modifier.fillMaxWidth().clickable { editing = code }.padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(language(code), Modifier.weight(1f))
+                Text(selected(code).let { if (it.isEmpty()) defaultName(code) else label(it) },
+                    color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+            }
+        }
+    }
+    val code = editing
+    val options = model.pcSpeakers[code] ?: return
+    androidx.compose.runtime.key(code, model.pcId) {
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        var loading by remember { mutableStateOf("") }
+        var error by remember { mutableStateOf(false) }
+        var playing by remember { mutableStateOf("") }
+        val file = remember { java.io.File(ctx.cacheDir, "local-voice-preview.audio") }
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            onDispose {
+                if (model.clipPlaying(file)) model.stopSpeaking()
+                file.delete()
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { editing = "" },
+            title = { Text(language(code)) },
+            confirmButton = { TextButton(onClick = { editing = "" }) { Text(tr("Close")) } },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    for (id in listOf("") + options) {
+                        Row(Modifier.fillMaxWidth().clickable { model.selectSpeaker(code, id) },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.RadioButton(selected = selected(code) == id,
+                                onClick = { model.selectSpeaker(code, id) })
+                            Text(if (id.isEmpty()) defaultName(code) else label(id), Modifier.weight(1f))
+                            if (id.isNotEmpty()) {
+                                val active = playing == id && model.clipPlaying(file)
+                                TextButton(enabled = loading.isEmpty() && !model.talkOn && !model.busy, onClick = {
+                                    if (active) model.stopSpeaking() else scope.launch {
+                                        if (model.clipPlaying(file)) model.stopSpeaking()
+                                        loading = id
+                                        error = false
+                                        try {
+                                            model.previewSpeaker(code,id,file)
+                                            playing = id
+                                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                        catch (_: Exception) { error = true }
+                                        finally { loading = "" }
+                                    }
+                                }) {
+                                    if (loading == id) CircularProgressIndicator(Modifier.size(18.dp),strokeWidth = 2.dp)
+                                    else Text(if (active) tr("Stop") else tr("Listen"))
+                                }
+                            }
+                        }
+                    }
+                    if (error) Text(tr("This audio could not be played."), color = MaterialTheme.colorScheme.error)
+                }
+            }
         )
     }
 }
@@ -525,7 +595,7 @@ private enum class Section(val title: String, val about: String) {
     Talk("Hands-free conversation", "Talking without tapping, interrupting, Bluetooth, pauses"),
     Notify("Notifications", "Being told when Hermes is done"),
     Privacy("Privacy", "What leaves your PC, cloud models"),
-    Updates("Updates", "The version of the app and of the PC program"),
+    Updates("About", "The version of the app and of the PC program, and how to reach the author"),
 }
 
 /**
@@ -602,7 +672,7 @@ private fun settingsOf(model: AppModel, link: LinkState, onUnpair: () -> Unit): 
             }
         }
         Note(tr("The app uses one PC at a time. Each PC has its own chats and its own models."))
-        OutlinedButton(onClick = { model.addingPc = true }, modifier = Modifier.fillMaxWidth()) { Text(tr("Add a PC")) }
+        OutlinedButton(enabled = !model.pcBusy, onClick = { model.addingPc = true }, modifier = Modifier.fillMaxWidth()) { Text(tr("Add a PC")) }
     },
     Setting(Section.Pcs, listOf("This phone is listed on the PC as")) {
         Fact(tr("This phone is listed on the PC as"), "${model.pairing.name}  (${model.pairing.deviceId})")
@@ -610,8 +680,11 @@ private fun settingsOf(model: AppModel, link: LinkState, onUnpair: () -> Unit): 
     Setting(Section.Pcs, listOf("State")) {
         Fact(tr("State"), if (link.detail.isEmpty()) link.state else "${link.state}: ${link.detail}")
     },
+    Setting(Section.Pcs, listOf("Relay address", "Test connection")) {
+        if (model.pairing.paired) androidx.compose.runtime.key(model.pcId) { RelayAddress(model, link.online) }
+    },
     Setting(Section.Pcs, listOf("Unpair this phone", "Unpair")) {
-        OutlinedButton(onClick = onUnpair, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(enabled = !model.pcBusy, onClick = onUnpair, modifier = Modifier.fillMaxWidth()) {
             Text(if (model.pcs.size > 1) tr("Unpair from %s", model.pairing.pc.ifEmpty { tr("the PC") }) else tr("Unpair this phone"))
         }
     },
@@ -910,7 +983,7 @@ private fun settingsOf(model: AppModel, link: LinkState, onUnpair: () -> Unit): 
         ) { Text(tr("How to set up")) }
     },
 
-    // ---- Updates ----
+    // ---- About: versions, updates, the author ----
     Setting(
         Section.Updates,
         listOf("Check for updates", "The check asks GitHub, where the app is published, for the newest version. It happens only when you tap the button."),
@@ -971,6 +1044,14 @@ private fun settingsOf(model: AppModel, link: LinkState, onUnpair: () -> Unit): 
                 }
             }
         }
+    },
+    Setting(Section.Updates, listOf("Contact", "GitHub Issues")) {
+        val pages = androidx.compose.ui.platform.LocalUriHandler.current
+        Text(tr("Contact"), style = MaterialTheme.typography.bodyLarge)
+        OutlinedButton(
+            onClick = { runCatching { pages.openUri("https://github.com/Artur86k/caduceus-link/issues") } },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("GitHub Issues") }
     },
 )
 
@@ -1081,5 +1162,5 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
 }
 
 object BuildInfo {
-    const val VERSION = "0.1.17"
+    const val VERSION = "0.1.18"
 }

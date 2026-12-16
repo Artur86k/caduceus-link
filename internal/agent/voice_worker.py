@@ -23,10 +23,39 @@ import numpy
 out = sys.stdout.buffer
 sys.stdout = sys.stderr  # whatever a library prints must not land between the sounds
 
-from piper import PiperVoice  # noqa: E402
+omni = None
+if os.path.basename(__file__) == "worker-omni.py":
+    import importlib.util
+    import soundfile
+    from pathlib import Path
+    import torch
+    profiles = Path(os.environ["CADUCEUS_OMNIVOICE"]) / "omni-voices"
+    spec = importlib.util.spec_from_file_location("omni_cuda", os.path.join(os.environ["CADUCEUS_OMNIVOICE"], "omni_cuda.py"))
+    backend = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(backend)
+    omni = backend.load()
+else:
+    from piper import PiperVoice
 
 folder = sys.argv[1]
 voices = {}
+
+def speaker(name):
+    if not re.fullmatch(r"[a-z]{2}_[A-Z]{2}-[A-Za-z0-9_]{1,32}-OmniVoice", name):
+        raise ValueError("invalid speaker name")
+    wav, txt = profiles / (name + ".wav"), profiles / (name + ".txt")
+    stamp = (wav.stat().st_mtime_ns, txt.stat().st_mtime_ns)
+    if name not in voices or voices[name][0] != stamp:
+        words = txt.read_text(encoding="utf-8-sig").strip()
+        info = soundfile.info(wav)
+        if not words or len(words)>500 or not 2 <= info.duration <= 15 or info.channels != 1 or info.samplerate != omni.sampling_rate:
+            raise ValueError("Use a 2–15 second mono 24 kHz WAV with a matching transcript")
+        samples, rate = soundfile.read(wav, dtype="float32")
+        if not numpy.isfinite(samples).all() or numpy.max(numpy.abs(samples)) < .001:
+            raise ValueError("empty speaker recording")
+        prompt = omni.create_voice_clone_prompt(ref_audio=(samples, rate), ref_text=words, preprocess_prompt=False)
+        voices[name] = (stamp, prompt)
+    return voices[name][1]
 
 
 def voice(name):
@@ -64,6 +93,14 @@ def speak(name, text):
     """The sound of one voice saying the text, and how many samples a second it has."""
     sound, rate = [], 0
     text = sayable(text)
+    if text and omni is not None:
+        lang = name.split("_")[0]
+        with torch.inference_mode():
+            torch.manual_seed(42)
+            samples = omni.generate(text=text, language=lang, voice_clone_prompt=speaker(name), num_step=16)[0]
+        if not numpy.isfinite(samples).all() or numpy.max(numpy.abs(samples)) < .001:
+            raise ValueError("empty or invalid speech")
+        return (numpy.clip(samples, -1, 1)*32767).astype("<i2").tobytes(), omni.sampling_rate
     if text:
         for piece in voice(name).synthesize(text):
             sound.append(piece.audio_int16_bytes)
@@ -127,8 +164,13 @@ for line in sys.stdin.buffer:
         continue
     try:
         if "load" in ask:
-            for name in ask["load"]:
-                voice(name)
+            if omni is None:
+                for name in ask["load"]:
+                    voice(name)
+            else:
+                with torch.inference_mode():
+                    for name in ask["load"]:
+                        speaker(name)
             answer({"id": ask.get("id"), "ok": True, "rate": 0, "bytes": 0})
             continue
         if "parts" in ask:

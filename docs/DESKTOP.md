@@ -2,7 +2,7 @@
 
 This page installs and configures Caduceus Link Desktop the way it runs on the author's home PC. The [README](../README.md) and the [whole-chain guide](SETUP.md) explain every choice; this page makes the choices for you and gives the exact values. Follow it from top to bottom and you get the same setup.
 
-It describes version 0.1.17 on Windows 10 or 11. Linux differs in the paths only; they are in the last table.
+This guide covers version 0.1.18 on Windows 10 or 11. The last table lists Linux paths. The optional OmniVoice loader is for Windows.
 
 ## The setup at a glance
 
@@ -82,7 +82,7 @@ The **Setup check** page of Desktop, and **Settings**, **Setup check** in the ap
    ```
 
    If it does not, set Hermes up first: [SETUP.md, Step 2](SETUP.md#step-2-hermes-agent).
-2. **You have a server for the relay**: any small Linux server with a public address, an SSH login (root, or a user with `sudo` without a password) and TCP port 47900 free. If a relay of yours runs already, have its invite code ready; it begins `cad-relay:`.
+2. **Choose where to run the relay.** The server setup shown above uses a Linux server with a public address, SSH access and TCP port 47900 free. You can also use an existing invite or host the relay directly in Desktop with a reachable PC address.
 3. **Python 3.10 or newer** is installed, for the voice. The home PC has Python 3.13.
 
 ## 1. Install
@@ -103,7 +103,13 @@ There is no installer and no administrator right is needed.
 
 The window asks how to connect. Type `home-pc`, or your own name, into **Name of this PC, as your phone will show it**.
 
-**The first PC, no relay yet**
+**Run the relay in Desktop**
+
+Choose **Run the relay on this PC (no server)** on first setup. Enter the DNS name or IP address that the phone will use, the TCP port and the PC name. Click **Start relay and connect**. Desktop creates the invite internally and connects over loopback. Pausing the link or quitting Desktop stops the listener.
+
+For internet access you must forward one TCP port on the router and allow Desktop through the firewall. For a private LAN or VPN use the PC's address on that network and skip the forward. Read [the setup and phone checks](RELAY.md#b-the-relay-on-the-pc-with-a-fixed-public-address) before pairing. Switching an existing installation to another relay requires pairing again.
+
+**Install a new relay on a server**
 
 1. Choose **Install the relay on my server for me**.
 2. Give the server's address, the SSH port (22), the SSH user name and a password or a key file. Leave the relay port at 47900.
@@ -134,6 +140,31 @@ On the **Overview** page leave **Let phones connect** on.
 With **Start with Windows** on, the program starts when you log in, without a window, and sits next to the clock. Click its icon to open the window. The model server and Hermes's background part do not need to run first: Desktop starts Hermes's part when a phone asks, and wakes the model when the app opens.
 
 ## 4. The voice made on the PC
+
+### OmniVoice on Windows
+
+OmniVoice is optional. The Windows ZIP includes `omni_cuda.py`, a loader for a local NVIDIA GPU. You supply the Python environment, [OmniVoice model](https://huggingface.co/k2-fsa/OmniVoice) and reference recordings. The loader uses CUDA and bfloat16. The first model load can take about a minute.
+
+Choose a folder for the runtime, for example `C:\OmniVoice`. Put `omni_cuda.py` there and the complete model files directly under `omni-model`. Create a Python environment named `.venv-omni-gpu` in the same folder. Install a CUDA build of PyTorch compatible with your GPU, then install `omnivoice==0.2.1`, `soundfile` and `numpy` in that environment. Add at least one profile under `omni-voices` as described below.
+
+Quit any running Desktop instance. From the extracted Windows ZIP folder, run these PowerShell commands. The environment variable applies to this session and programs started from it.
+
+```powershell
+$env:CADUCEUS_OMNIVOICE = 'C:\OmniVoice'
+.\caduceus-desktop.exe
+```
+
+1. Open **Preferences** and turn on **Make the voice on this PC**.
+2. Choose a speaker beside each language. The list comes from the profiles installed on this PC. Desktop saves the choice automatically.
+3. Use **Listen** to hear the selected voice on the computer. The same profile is used for phone replies in that language. The phone needs no new pairing.
+
+Each language has its own reference recordings. The names identify presets within that language. A mixed-language reply may switch profiles. Piper choices are saved separately.
+
+On Android, open **Settings → Voice → Voice of the PC** and tap a language. **Listen** plays a preview on this phone without changing the selection. Tap a speaker to save it for this phone and PC, or choose **PC default** to follow the desktop. Turn off **Speak with the phone's own voice** to hear the selected speakers during conversations. The PC must be connected and running the version that advertises speaker profiles. Older versions only list the languages.
+
+To add a profile, put a mono 24 kHz WAV file and its exact UTF-8 transcript in `C:\OmniVoice\omni-voices` or the corresponding folder under your chosen root. Use a clear 3–10 second clip you have permission to use. For example, name the files `en_US-River-OmniVoice.wav` and `en_US-River-OmniVoice.txt`. Use a name of up to 32 letters (A–Z, a–z), digits or underscores. The available locale prefixes are `en_US`, `de_DE`, `es_ES`, `fr_FR`, `ru_RU`, `uk_UA` and `zh_CN`. Open Preferences to select the new entry.
+
+### Piper
 
 In PowerShell:
 

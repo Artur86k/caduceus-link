@@ -335,12 +335,13 @@ func (l *chanListener) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0
 
 // hermesProxy serves HTTP on phone streams and forwards each request to the Hermes gateway with a ticket.
 type hermesProxy struct {
-	t      *ticketer
-	ln     *chanListener
-	srv    *http.Server
-	client *http.Transport
-	waker  waker
-	voice  *voiceBox // the voice made on this PC, which answers requests for speech when it is on
+	relayAddress func() string
+	t            *ticketer
+	ln           *chanListener
+	srv          *http.Server
+	client       *http.Transport
+	waker        waker
+	voice        *voiceBox // the voice made on this PC, which answers requests for speech when it is on
 }
 
 func newHermesProxy(command string, log *slog.Logger) *hermesProxy {
@@ -421,6 +422,10 @@ func (p *hermesProxy) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	case r.URL.Path == LocalVoicePath:
 		p.handleVoiceState(w, r)
+		return
+	case r.URL.Path == "/caduceus/relay-address" && p.relayAddress != nil:
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{"address": p.relayAddress()})
 		return
 	case r.Method == http.MethodPost && r.URL.Path == LocalSpeakPath:
 		p.handleLocalSpeak(w, r) // the voice of this PC, and nobody else

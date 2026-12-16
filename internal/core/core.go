@@ -80,21 +80,22 @@ type Core struct {
 	nextID  int64
 	pending map[int64]chan rpcReply
 
-	speech       *speech // the answer being spoken, if any
-	speechSeq    int64
-	voiceKnown   string                        // the voice Hermes speaks with, as last found out
-	voiceKnownAt time.Time                     // and when
-	phoneVoices  map[string]bool               // languages the phone's own voice speaks; nil while not known
-	speakOnPhone bool                          // the phone's own voice speaks, not the voice of Hermes
-	onlineVoice  bool                          // the user allowed Hermes's voice, which may be a service on the internet
-	localVoice   localVoice                    // the voice made on the PC, as last found out
-	plainSpeak   bool                          // the PC runs an agent from before the local voice: Hermes's voice is asked at its own path
-	waking       bool                          // a request to load the model is on its way
-	raw          map[string]context.CancelFunc // answers being written in chats with the model alone
-	suggestStop  context.CancelFunc            // gives up the request for suggestions that is on its way
-	suggestRun   string                        // and the name it was asked under
-	audio        *audioQueue
-	listener     *listener // the conversation being listened to, if any
+	speech        *speech // the answer being spoken, if any
+	speechSeq     int64
+	voiceKnown    string                        // the voice Hermes speaks with, as last found out
+	voiceKnownAt  time.Time                     // and when
+	phoneVoices   map[string]bool               // languages the phone's own voice speaks; nil while not known
+	speakOnPhone  bool                          // the phone's own voice speaks, not the voice of Hermes
+	onlineVoice   bool                          // the user allowed Hermes's voice, which may be a service on the internet
+	localVoice    localVoice                    // the voice made on the PC, as last found out
+	voiceProfiles map[string]string             // per-phone overrides, replaced as a unit
+	plainSpeak    bool                          // the PC runs an agent from before the local voice: Hermes's voice is asked at its own path
+	waking        bool                          // a request to load the model is on its way
+	raw           map[string]context.CancelFunc // answers being written in chats with the model alone
+	suggestStop   context.CancelFunc            // gives up the request for suggestions that is on its way
+	suggestRun    string                        // and the name it was asked under
+	audio         *audioQueue
+	listener      *listener // the conversation being listened to, if any
 
 	transport *http.Transport
 	httpc     *http.Client
@@ -252,6 +253,17 @@ func (c *Core) Forget() error {
 	return client.Remove(c.dir)
 }
 
+// CheckRelay tests the route with this pairing before making any change.
+func (c *Core) CheckRelay(address string, update bool) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	addr, err := client.CheckAddress(ctx, c.dir, address, update)
+	if err == nil && update {
+		c.Reconnect()
+	}
+	return addr, err
+}
+
 // Start begins keeping the link up in the background. It returns at once.
 func (c *Core) Start() error {
 	cfg, err := client.Load(c.dir)
@@ -309,6 +321,9 @@ func (c *Core) run(ctx context.Context, cfg client.Config, done chan struct{}) {
 	backoff := time.Second
 	for ctx.Err() == nil {
 		c.setState(StateConnecting, "")
+		if fresh, err := client.Load(c.dir); err == nil && fresh.Public == cfg.Public && fresh.RelayKey == cfg.RelayKey && fresh.AgentKey == cfg.AgentKey {
+			cfg.RelayAddr = fresh.RelayAddr
+		}
 		began := time.Now()
 		err := c.serve(ctx, cfg)
 		if ctx.Err() != nil {

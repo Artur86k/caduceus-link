@@ -105,11 +105,25 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
   <section id="setup" class="hide narrow">
     <div class="card" id="setup-menu">
       <h2>Connect this PC to your relay</h2>
-      <p class="sub">The relay is a small program on a server you control. It passes sealed data between your phone and this PC and cannot read it.</p>
-      <div class="help">You need a server with a public address, for example a small rented Linux server. Pick the line that fits you. Nothing is changed anywhere until you confirm it on the next page.</div>
+      <p class="sub">A relay passes encrypted data between your phone and PC. Run it here or on a server you control.</p>
       <button class="choice" data-go="invite"><b>I have an invite code</b><span class="sub">The relay is already installed and gave me a code that starts with cad-relay:</span></button>
       <button class="choice" data-go="ssh"><b>Install the relay on my server for me</b><span class="sub">Uses an SSH login to your server once. You see every step before it runs.</span></button>
       <button class="choice" data-go="manual"><b>I will install the relay myself</b><span class="sub">Shows the four commands to run.</span></button>
+      <button class="choice" data-go="local"><b>Run the relay on this PC (no server)</b><span class="sub">Use a public home address, private network or VPN.</span></button>
+    </div>
+    <div class="card hide" id="setup-local">
+      <h2>Run the relay on this PC</h2>
+      <p>Desktop runs the relay while the link is active. Only paired devices or a phone with an open pairing code can connect.</p>
+      <label for="local-host">Public IP or DNS name</label>
+      <input id="local-host" placeholder="home.example.org" spellcheck="false">
+      <div class="sub">Phones store this address. Use dynamic DNS if your home IP changes.</div>
+      <label for="local-port">TCP port</label>
+      <input id="local-port" type="number" min="1" max="65535" value="47900">
+      <label for="local-name">PC name</label><input id="local-name">
+      <p>For internet access, forward just this TCP port on your router to the same port on this PC. Only the relay listens there. Allow Desktop through Windows Firewall if prompted.</p>
+      <p class="sub">Ordinary IPv4 forwarding will not work behind carrier-grade NAT. On a private network or VPN, enter the address the phone can reach there and skip port forwarding.</p>
+      <div class="error hide" id="local-error"></div>
+      <p><button class="main" id="local-create">Start relay and connect</button> <button data-go="menu">Back</button></p>
     </div>
 
     <div class="card hide" id="setup-invite">
@@ -252,7 +266,7 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
           <h2>Status</h2>
           <div class="setting">
             <div class="row"><span class="dot" id="d-relay"></span><div class="grow"><b>Relay</b><div class="sub" id="t-relay"></div></div></div>
-            <div class="help">Green: this PC is connected to your relay and phones can reach it. Yellow: connecting, wait a few seconds. Red: the reason is shown. Check the internet connection of this PC, then that the relay server is running (see Relay).</div>
+            <div class="help">Green means this PC reached its relay. Test access from the phone in Settings → PCs. Yellow means connecting. Red shows the connection error.</div>
           </div>
           <div class="setting">
             <div class="row"><span class="dot" id="d-hermes"></span><div class="grow"><b>Hermes</b><div class="sub" id="t-hermes"></div></div></div>
@@ -318,7 +332,7 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
           <h2>This connection</h2>
           <div class="setting">
             <div class="sub">Relay address</div><div class="mono" id="relay-addr"></div>
-            <div class="help">The address and port this PC and your phones connect to. It is set when the PC is registered and changes only if you disconnect and connect to another relay.</div>
+            <div class="help">Phones use this address and port. A PC hosting its own relay connects locally.</div>
           </div>
           <div class="setting">
             <div class="sub">ID of this PC on the relay</div><div class="mono" id="pc-id"></div>
@@ -326,9 +340,31 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
           </div>
         </div>
 
+        <div id="hosted-card" class="card hide">
+          <h2>Relay on this PC</h2>
+          <label for="hosted-host">Address for phones</label>
+          <div class="row"><input id="hosted-host" class="grow" spellcheck="false"><span id="hosted-port"></span><button id="hosted-save">Save address</button></div>
+          <p class="sub">Use a dynamic DNS name if your IP changes. On each phone, open Settings → PCs → Relay address. Tap Get from PC or enter the new address and port if the old route is offline. Then tap Verify and save.</p>
+          <p class="sub">To check access from outside, turn off Wi-Fi and VPN on a paired phone, then tap Test connection over mobile data. If it fails, check the router's TCP forward, the firewall and whether your provider uses carrier-grade NAT.</p>
+          <div class="sub" role="status" id="hosted-saved"></div><div class="error hide" id="hosted-error"></div>
+          <details>
+            <summary>Mobile data test failed?</summary>
+            <p class="sub">Check the local link in Setup check first. Enter the Internet or WAN IPv4 address shown by the home router. This check stays in this window.</p>
+            <label for="router-ip">Router WAN IPv4 (optional)</label>
+            <input id="router-ip" inputmode="decimal" autocomplete="off" spellcheck="false">
+            <label for="lan-result">Can the phone reach the PC's LAN address on home Wi-Fi?</label>
+            <select id="lan-result">
+              <option value="">Not tested</option>
+              <option value="yes">Yes</option>
+              <option value="no">No</option>
+            </select>
+            <p class="sub">Use Test connection with the PC's LAN address and the same port. Leave the saved address unchanged.</p>
+            <p id="route-hint" role="status"></p>
+          </details>
+        </div>
         <div id="relay-ssh-slot"></div>
 
-        <div class="card">
+        <div class="card" id="remote-manual">
           <h2>Update the relay by hand</h2>
           <p class="sub">For people who would rather not give this program a login to the server.</p>
           <details id="manual2"><summary>Show the commands</summary><pre id="manual2-steps"></pre></details>
@@ -367,10 +403,11 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
           </div>
           <div class="setting" id="voice-row">
             <div class="row">
-              <div class="grow"><b>Make the voice on this PC</b><div class="sub">Answers start a few seconds sooner and need no internet. The voice sounds a little more like a machine.</div></div>
+              <div class="grow"><b>Make the voice on this PC</b><div class="sub" id="voice-engine">Speech is generated locally.</div></div>
               <div class="switch"><input type="checkbox" id="voice-on"><span></span></div>
             </div>
             <div id="voice-choices"></div>
+            <div class="sub" role="status" id="voice-saved"></div>
             <div class="help" id="voice-help">On: this PC reads the answers aloud itself, with the voices chosen here. Text in a language without a voice here is read by the phone's own voice. Off: the phone's own voice reads everything. Hermes's voice, which by default is a service on the internet, is used only when that is allowed in the settings of the app on the phone.</div>
             <div class="help hide" id="voice-missing"></div>
           </div>
@@ -400,6 +437,7 @@ details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
         <div class="card">
           <h2>About</h2>
           <div class="sub" id="version"></div>
+          <div class="sub">Report problems and suggest improvements on GitHub Issues. <span style="user-select:text;-webkit-user-select:text">https://github.com/Artur86k/caduceus-link/issues</span></div>
           <p style="margin-top:12px"><button id="update-check">Check for updates</button> <button id="update-open" class="hide">Open the download page</button></p>
           <div class="sub hide" id="update-result"></div>
           <div class="error hide" id="update-error"></div>
@@ -484,11 +522,62 @@ try {
 // ---------- first run ----------
 function go(view) {
   setupView = view;
-  for (const v of ["menu", "invite", "manual", "ssh"]) show("setup-" + v, v === view);
+  for (const v of ["menu", "invite", "manual", "ssh", "local"]) show("setup-" + v, v === view);
   if (view === "manual") api("/api/manual").then(m => { $("manual-steps").textContent = m.steps.join("\n\n"); $("manual-unit").textContent = m.unit; });
   if (view === "ssh") sshStep("form");
 }
 document.querySelectorAll("[data-go]").forEach(b => b.addEventListener("click", () => go(b.dataset.go)));
+
+async function configureLocal(update) {
+  const btn = $(update ? "hosted-save" : "local-create");
+  const err = update ? "hosted-error" : "local-error";
+  btn.disabled = true;
+  setError(err, null);
+  $("hosted-saved").textContent = "";
+  try {
+    const result = await api("/api/host-relay", {
+      update, host: $(update ? "hosted-host" : "local-host").value.trim(),
+      port: Number(update ? state.relay.port : $("local-port").value), name: $("local-name").value
+    });
+    if (update) $("hosted-saved").textContent = "Saved " + result.address + ". Update the paired phones.";
+    else tab("phones");
+    await refresh();
+  } catch(e) { setError(err,e); }
+  finally { btn.disabled = false; }
+}
+$("local-create").onclick = () => configureLocal(false);
+$("hosted-save").onclick = () => configureLocal(true);
+$("local-name").oninput = () => touched.localName = true;
+
+function routeHint(wan, lan, advertised) {
+  const ipv4 = value => {
+    const parts = value.split(".");
+    return parts.length === 4 && parts.every(p => /^(0|[1-9][0-9]{0,2})$/.test(p) && Number(p) <= 255);
+  };
+  const hints = [];
+  if (wan) {
+    const [a,b] = wan.split(".").map(Number);
+    if (!ipv4(wan) || a === 0 || a === 127 || a >= 224) return "Enter the four numbers of the router's WAN IPv4 address.";
+    if (a === 100 && b >= 64 && b <= 127)
+      hints.push("This is shared address space. Carrier-grade NAT is likely. Ask your provider for public IPv4 or use a private VPN.");
+    else if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168))
+      hints.push("The router has a private address. Check for an upstream router or ask your provider about carrier-grade NAT.");
+    else if (ipv4(advertised) && advertised !== wan)
+      hints.push("The saved IPv4 differs from the router's WAN address. Check the address for phones.");
+    else if (!ipv4(advertised))
+      hints.push("Check that the DNS name resolves to the current WAN address.");
+  }
+  if (lan === "no")
+    hints.push("Check the LAN address, Windows Firewall and Wi-Fi client isolation before checking the router forward.");
+  if (lan === "yes")
+    hints.push("The relay works on the LAN. Check the router's TCP forward to this PC and firewall rules for external connections.");
+  return hints.join(" ") || "A timeout alone cannot identify the cause. Try the home Wi-Fi test above.";
+}
+function updateRouteHint() {
+  $("route-hint").textContent = routeHint($("router-ip").value.trim(), $("lan-result").value, state.relay.host);
+}
+$("router-ip").oninput = updateRouteHint;
+$("lan-result").onchange = updateRouteHint;
 
 $("invite-go").addEventListener("click", async e => {
   setError("invite-error");
@@ -636,6 +725,8 @@ $("pairmin").addEventListener("change", e => api("/api/prefs", { pair_minutes: +
 $("voice-on").addEventListener("change", e => api("/api/prefs", { voice_on: e.target.checked }).then(refresh).catch(err => { setError("prefs-error", err); refresh(); }));
 const LANGUAGES = { ru: "Russian", en: "English", uk: "Ukrainian", de: "German", es: "Spanish", fr: "French", zh: "Chinese" };
 let voiceShown = "";
+let playingPreview;
+let previewRequest = 0;
 // "ru_RU-irina-medium" is shown as "Irina (medium)".
 function voiceLabel(n) {
   const p = n.split("-");
@@ -644,10 +735,12 @@ function voiceLabel(n) {
 }
 function renderVoice(v) {
   v = v || {};
+  $("voice-engine").textContent = v.omni ? "OmniVoice · Choose a speaker for each language. Changes save automatically. Listen plays a sample on this PC." : "Piper · Choose a local voice for each language.";
   show("voice-choices", !!v.installed); show("voice-help", !!v.installed); show("voice-missing", !v.installed);
   $("voice-on").disabled = !v.installed;
   $("voice-on").checked = !!v.on && !!v.installed;
   if (!v.installed) {
+    if (v.omni) { $("voice-missing").textContent = "No OmniVoice profiles found in " + v.folder; return; }
     $("voice-missing").textContent = "No voice is installed on this PC yet, so phones read answers with their own voice. A PC voice needs the free program Piper (in a Python environment, folder \"venv\") and at least one voice file (folder \"voices\"), both inside " + (v.folder || "the voice folder") + ". The README says how to set it up.";
     return;
   }
@@ -660,13 +753,44 @@ function renderVoice(v) {
     const name = document.createElement("div"); name.className = "grow"; name.textContent = LANGUAGES[lang] || lang;
     const pick = document.createElement("select"); pick.style.width = "auto";
     for (const n of v.voices[lang]) { const o = document.createElement("option"); o.value = n; o.textContent = voiceLabel(n); o.selected = n === v.chosen[lang]; pick.appendChild(o); }
-    pick.addEventListener("change", () => api("/api/prefs", { voice_lang: lang, voice_name: pick.value }).then(refresh));
+    pick.setAttribute("aria-label", name.textContent + " voice");
+    pick.addEventListener("change", async () => {
+      previewRequest++;
+      playingPreview?.pause();
+      pick.disabled = true;
+      setError("prefs-error", null);
+      $("voice-saved").textContent = "Saving…";
+      try {
+        await api("/api/prefs", { voice_lang: lang, voice_name: pick.value });
+        $("voice-saved").textContent = name.textContent + " saved · " + voiceLabel(pick.value);
+      } catch (err) {
+        $("voice-saved").textContent = "";
+        voiceShown = "";
+        setError("prefs-error", err);
+      } finally { pick.disabled = false; refresh(); }
+    });
     const hear = document.createElement("button"); hear.className = "small"; hear.textContent = "Listen";
+    let preview;
     hear.addEventListener("click", async () => {
-      hear.disabled = true;
-      try { const j = await api("/api/voice/sample", { name: pick.value }); await new Audio("data:audio/wav;base64," + j.wav).play(); }
-      catch (err) { setError("prefs-error", err); }
-      hear.disabled = false;
+      const request = ++previewRequest;
+      if (preview && !preview.paused) { preview.pause(); return; }
+      playingPreview?.pause();
+      hear.disabled = true; hear.textContent = "Preparing…";
+      setError("prefs-error", null);
+      const requested = pick.value;
+      try {
+        const j = await api("/api/voice/sample", { name: requested });
+        if (request === previewRequest && requested === pick.value && pick.isConnected) {
+          const audio = new Audio("data:audio/wav;base64," + j.wav);
+          preview = playingPreview = audio;
+          audio.onpause = audio.onended = () => {
+            if (preview === audio) hear.textContent = "Listen";
+          };
+          await audio.play();
+        }
+      }
+      catch (err) { if (request === previewRequest) setError("prefs-error", err); }
+      hear.disabled = false; hear.textContent = preview && !preview.paused ? "Stop" : "Listen";
     });
     row.appendChild(name); row.appendChild(pick); row.appendChild(hear); box.appendChild(row);
   }
@@ -765,14 +889,24 @@ function render(s) {
   mountSSH(!!s.setup);
   fillSSH(s);
   if (!s.setup) {
+    if (!touched.localName) $("local-name").value = s.host || "";
     if (!$("pcname1").value && !touched.n1) $("pcname1").value = s.host || "";
     return;
   }
   // relay
   const r = s.relay || {};
+  show("hosted-card", !!r.hosted);
+  show("relay-ssh-slot", !r.hosted);
+  show("remote-manual", !r.hosted);
+  if (r.hosted && $("hosted-host").dataset.addr !== r.addr) {
+    $("hosted-host").value = r.host;
+    $("hosted-host").dataset.addr = r.addr;
+    $("hosted-port").textContent = ":" + r.port;
+    updateRouteHint();
+  }
   if (s.paused) { dot("d-relay", ""); $("t-relay").textContent = "Paused"; }
   else if (s.failure) { dot("d-relay", "bad"); $("t-relay").textContent = s.failure; }
-  else if (r.connected) { dot("d-relay", "good"); $("t-relay").textContent = "Connected to " + r.addr; }
+  else if (r.connected) { dot("d-relay", "good"); $("t-relay").textContent = r.hosted ? "Running here · " + r.addr : "Connected to " + r.addr; }
   else { dot("d-relay", r.error ? "bad" : "warn"); $("t-relay").textContent = r.error ? ("Not connected: " + r.error) : ("Connecting to " + r.addr); }
   // hermes
   const h = s.hermes;

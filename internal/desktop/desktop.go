@@ -123,6 +123,8 @@ type App struct {
 	done    chan struct{}
 	failure string // why the agent could not start
 	job     *sshJob
+	hosted  *hostedRelay
+	setupMu sync.Mutex
 	// The page of a newer version, as the last look for one found it. Empty when there is none.
 	updatePage string
 
@@ -189,6 +191,13 @@ func (a *App) startAgent() {
 		return
 	}
 	ag, err := agent.New(a.store, a.log)
+	if err == nil && a.hosted == nil {
+		var cfg agent.Config
+		cfg, err = a.store.Load()
+		if err == nil && cfg.Relay.Embedded != "" {
+			a.hosted, err = a.openHosted(cfg.Relay)
+		}
+	}
 	if err != nil {
 		a.failure = err.Error()
 		a.log.Error("cannot start", "err", err)
@@ -207,8 +216,13 @@ func (a *App) startAgent() {
 func (a *App) stopAgent() {
 	a.mu.Lock()
 	cancel, done := a.cancel, a.done
+	hosted := a.hosted
+	a.hosted = nil
 	a.ag, a.cancel, a.done = nil, nil, nil
 	a.mu.Unlock()
+	if hosted != nil {
+		hosted.close()
+	}
 	if cancel != nil {
 		cancel()
 		select {
@@ -278,6 +292,7 @@ func (a *App) Start() (string, error) {
 	mux.HandleFunc("/api/ssh/install", a.guard(a.handleSSHInstall))
 	mux.HandleFunc("/api/ssh/job", a.guard(a.handleSSHJob))
 	mux.HandleFunc("/api/manual", a.guard(a.handleManual))
+	mux.HandleFunc("/api/host-relay", a.guard(a.handleHostRelay))
 	mux.HandleFunc("/api/pick/key", a.guard(a.handlePickKey))
 	a.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go a.srv.Serve(ln)
@@ -398,7 +413,8 @@ func (a *App) handlePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	// Listen embeds the WAV returned by the local voice worker as a data URL.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; media-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	w.Write(page)
 }
 
@@ -468,6 +484,10 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		out["name"] = cfg.Name
 		out["voice"] = voiceState(agent.VoiceDir(a.Dir), cfg.Voice)
 		relay := map[string]any{"addr": cfg.Relay.Addr, "connected": false}
+		if cfg.Relay.Embedded != "" {
+			relay["hosted"] = true
+			relay["host"], relay["port"], _ = net.SplitHostPort(cfg.Relay.Addr)
+		}
 		online := map[string]int{}
 		if ag != nil {
 			st := ag.Status()
@@ -506,6 +526,8 @@ func hostName() string {
 
 // connect registers this PC with a relay from its invite code and starts the link.
 func (a *App) connect(code, name string) error {
+	a.setupMu.Lock()
+	defer a.setupMu.Unlock()
 	invite, err := wire.ParseRelayInvite(strings.TrimSpace(code))
 	if err != nil {
 		return err
@@ -675,14 +697,13 @@ func voiceState(dir string, ref agent.VoiceRef) map[string]any {
 	}
 	chosen := map[string]string{}
 	for lang, list := range byLang {
-		chosen[lang] = list[0]
-		for _, n := range list {
-			if n == ref.Voices[lang] {
-				chosen[lang] = n
-			}
-		}
+		chosen[lang] = ref.Selected(lang, list)
 	}
-	return map[string]any{"installed": python != "" && len(names) > 0, "on": ref.On, "folder": dir, "voices": byLang, "chosen": chosen}
+	omni := strings.Contains(python, ".venv-omni-gpu")
+	if omni {
+		dir = filepath.Join(os.Getenv("CADUCEUS_OMNIVOICE"), "omni-voices")
+	}
+	return map[string]any{"installed": python != "" && len(names) > 0, "on": ref.On, "folder": dir, "voices": byLang, "chosen": chosen, "omni": omni}
 }
 
 // handleVoiceSample speaks a sentence with one voice, so a voice can be chosen by ear.
@@ -712,8 +733,17 @@ func (a *App) handleCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	ag := a.ag
+	failure := a.failure
 	a.mu.Unlock()
 	if ag == nil {
+		if cfg, err := a.store.Load(); err == nil && cfg.Relay.Embedded != "" {
+			check := agent.SetupCheck{ID: "hosted", Title: "Relay on this PC", State: "warn", Detail: "The local relay is paused.", Fix: "Turn on Let phones connect in Overview."}
+			if failure != "" {
+				check.State, check.Detail, check.Fix = "fail", failure, "Resolve the startup error and restart Desktop."
+			}
+			reply(w, map[string]any{"checks": []agent.SetupCheck{check}})
+			return
+		}
 		fail(w, errors.New("this PC is not connected to a relay yet, or phones are switched off"))
 		return
 	}
@@ -728,7 +758,17 @@ func (a *App) handleCheck(w http.ResponseWriter, r *http.Request) {
 		}
 		relay.Fix = "Check the internet connection of this PC, then that the relay runs on your server (see Relay)."
 	}
-	reply(w, map[string]any{"checks": append([]agent.SetupCheck{relay}, ag.SetupChecks(ctx)...)})
+	checks := []agent.SetupCheck{relay}
+	if cfg, err := a.store.Load(); err == nil && cfg.Relay.Embedded != "" {
+		checks = nil
+		check := agent.SetupCheck{ID: "hosted", Title: "Relay on this PC", State: "ok", Detail: "Local link active. Check " + cfg.Relay.Addr + " from the paired phone over mobile data to verify internet access."}
+		if !st.RelayConnected {
+			check.State = "fail"
+			check.Detail = "The PC has not connected to its built-in relay."
+		}
+		checks = append(checks, check)
+	}
+	reply(w, map[string]any{"checks": append(checks, ag.SetupChecks(ctx)...)})
 }
 
 func (a *App) handleVoiceSample(w http.ResponseWriter, r *http.Request) {
@@ -750,7 +790,16 @@ func (a *App) handleVoiceSample(w http.ResponseWriter, r *http.Request) {
 	if text == "" {
 		text = "Hello! This is how this voice sounds. Today is a good day for a talk."
 	}
-	wav, err := agent.VoiceSample(agent.VoiceDir(a.Dir), in.Name, text)
+	a.mu.Lock()
+	ag := a.ag
+	a.mu.Unlock()
+	var wav []byte
+	var err error
+	if ag != nil {
+		wav, err = ag.VoiceSample(in.Name, text)
+	} else {
+		wav, err = agent.VoiceSample(agent.VoiceDir(a.Dir), in.Name, text)
+	}
 	if err != nil {
 		fail(w, err)
 		return
@@ -773,6 +822,20 @@ func (a *App) handlePrefs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.VoiceOn != nil || in.VoiceLang != "" {
+		if in.VoiceLang != "" {
+			_, names := agent.VoicesInstalled(agent.VoiceDir(a.Dir))
+			valid := false
+			for _, n := range names {
+				if n == in.VoiceName && agent.VoiceLanguage(n) == in.VoiceLang {
+					valid = true
+					break
+				}
+			}
+			if !valid {
+				fail(w, errors.New("this voice is not installed for that language"))
+				return
+			}
+		}
 		if err := agent.SetVoice(a.store, in.VoiceOn, in.VoiceLang, in.VoiceName); err != nil {
 			fail(w, err)
 			return
@@ -826,6 +889,8 @@ func (a *App) handlePrefs(w http.ResponseWriter, r *http.Request) {
 
 // handleReset forgets the relay and every paired phone. The window asks twice before calling it.
 func (a *App) handleReset(w http.ResponseWriter, r *http.Request) {
+	a.setupMu.Lock()
+	defer a.setupMu.Unlock()
 	var in struct {
 		Confirm string `json:"confirm"`
 	}
