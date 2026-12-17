@@ -260,9 +260,10 @@ object Link {
      * made on the PC reads what it can, and the phone the rest. [online]: the user allowed Hermes's
      * voice, which by default is a service on the internet, for what the PC has no voice for.
      */
-    fun speakMode(onPhone: Boolean, online: Boolean, profiles: Map<String, String>) = speechScope.launch {
+    fun speakMode(onPhone: Boolean, online: Boolean, profiles: Map<String, String>, voiceMode: String, voiceLock: Boolean) = speechScope.launch {
         runCatching {
-            request(JSONObject().put("op", "speak_mode").put("on", onPhone).put("online", online).put("body", JSONObject(profiles)))
+            request(JSONObject().put("op", "speak_mode").put("on", onPhone).put("online", online)
+                .put("voice_mode", voiceMode).put("voice_lock", voiceLock).put("body", JSONObject(profiles)))
         }
     }
 

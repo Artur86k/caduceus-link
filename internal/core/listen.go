@@ -17,8 +17,8 @@ import (
 // to the PC to be turned into text, while the speaker carries on. When the pause is long enough
 // to mean "your turn", the text of the whole turn is reported, and most of it is already there.
 //
-// Speech recognition itself happens in Hermes on the PC, with whatever it is set up to use.
-// Nothing is recognised on the phone and nothing is sent anywhere else.
+// Recognition uses the service configured in Hermes unless the user selects
+// the PC's offline recognizer. The offline path never falls back to Hermes.
 
 const (
 	ListenRate = 16000 // samples per second the listener expects
@@ -28,8 +28,10 @@ const (
 
 // ListenOptions tune when a pause counts. Zero values mean the defaults.
 type ListenOptions struct {
-	PhraseGapMs int `json:"phrase_gap_ms"` // silence that ends a phrase and sends it off, default 500
-	TurnGapMs   int `json:"turn_gap_ms"`   // silence that ends the speaker's turn, default 1100
+	FastSTT     bool   `json:"fast_stt"`
+	Language    string `json:"language"`
+	PhraseGapMs int    `json:"phrase_gap_ms"` // silence that ends a phrase and sends it off, default 500
+	TurnGapMs   int    `json:"turn_gap_ms"`   // silence that ends the speaker's turn, default 1100
 
 	// EchoFree says that the microphone itself already takes out what the loudspeaker plays,
 	// as a phone's "voice communication" microphone does. The listener then stays as alert while
@@ -133,6 +135,19 @@ func (c *Core) ListenStart(o ListenOptions) {
 		o.EchoTailMs = 200
 	}
 	l := &listener{c: c, opts: o, work: make(chan func(), 64)}
+	if o.FastSTT {
+		l.work <- func() {
+			// A zero-length request preloads the local model. Require a positive
+			// reply before sending a phrase, even after a Desktop downgrade.
+			_, readyErr := c.fastTranscript([]byte{}, o.Language)
+			l.hear = func(wav []byte) (string, error) {
+				if readyErr != nil {
+					return "", readyErr
+				}
+				return c.fastTranscript(wav[44:], o.Language)
+			}
+		}
+	}
 	l.aec, l.cap = newCanceller(o), openCapture(o.CaptureDir)
 	c.mu.Lock()
 	c.listener = l
@@ -419,6 +434,9 @@ func (l *listener) sendPhrase(samples []int16, level float64, overVoice bool) {
 			l.segments, l.turnOpen, l.silence = nil, false, 0
 		}
 		l.mu.Unlock()
+		if !stopped && err != nil && l.opts.FastSTT {
+			l.c.emit(map[string]any{"t": "voice", "e": "recognizer_error"})
+		}
 		if !stopped && so != "" {
 			l.c.emit(map[string]any{"t": "voice", "e": "partial", "text": so})
 		}

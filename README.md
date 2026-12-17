@@ -210,7 +210,9 @@ The clean and temporary kinds need a second Hermes profile named `clean`. You cr
 
 **You speak.** The phone cuts what the microphone hears into phrases. Each finished phrase goes to the PC and is recognised while you are still talking. When you stop for about a second, the phrases are joined into one message.
 
-**Hermes answers.** The answer is cut into sentences as it is written. Each piece is offered to a voice in this order:
+**Voice Lock (source builds).** With OmniVoice on the PC, turn on **Settings → Voice → Voice Lock** on Android to keep one narrator for an entire reply. The app uses your speaker for the opening language, including when a sentence contains foreign words. If speech generation fails, reading stops and the text stays visible. See [voice settings and recovery](docs/DESKTOP.md#voice-lock-and-faster-conversations).
+
+**Automatic playback with Voice Lock off.** The app divides the answer into sentences as it arrives. The diagram shows how it chooses a voice for each piece.
 
 ```mermaid
 flowchart LR

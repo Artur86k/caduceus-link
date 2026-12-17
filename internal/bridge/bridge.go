@@ -124,6 +124,8 @@ func (b *Bridge) PushPlayed(pcm []byte, rate int) {
 func (b *Bridge) NextEvent(wait time.Duration) (string, bool) { return b.q.pop(wait) }
 
 type request struct {
+	VoiceMode string          `json:"voice_mode"`
+	VoiceLock bool            `json:"voice_lock"`
 	Op        string          `json:"op"`
 	Dir       string          `json:"dir"`
 	Code      string          `json:"code"`
@@ -144,6 +146,8 @@ type request struct {
 	Paths     []string        `json:"paths"`
 	Keep      bool            `json:"keep"`
 	EchoOff   bool            `json:"echo_off"`
+	FastSTT   bool            `json:"fast_stt"`
+	Language  string          `json:"language"`
 	EchoFree  bool            `json:"echo_free"`
 	EchoDelay int             `json:"echo_delay_ms"`
 	EchoTail  int             `json:"echo_tail_ms"`
@@ -345,6 +349,8 @@ func (b *Bridge) Handle(req []byte) []byte {
 			}
 		}
 		c.SetVoiceProfiles(profiles)
+		c.SetVoiceMode(r.VoiceMode)
+		c.SetVoiceLock(r.VoiceLock)
 		c.SetSpeakOnPhone(r.On)
 		c.SetOnlineVoice(r.Online)
 		return ok(map[string]bool{"on_phone": r.On, "online": r.Online})
@@ -416,6 +422,7 @@ func (b *Bridge) Handle(req []byte) []byte {
 		return ok(nil)
 	case "listen_start":
 		c.ListenStart(core.ListenOptions{PhraseGapMs: r.PhraseGap, TurnGapMs: r.TurnGap,
+			FastSTT: r.FastSTT, Language: r.Language,
 			EchoFree: r.EchoFree, EchoOff: r.EchoOff, EchoDelayMs: r.EchoDelay, EchoTailMs: r.EchoTail, CaptureDir: r.Capture})
 		return ok(map[string]any{"rate": core.ListenRate, "echo_canceller": aec.Available && !r.EchoOff})
 	case "listen_stop":

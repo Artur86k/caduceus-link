@@ -20,7 +20,10 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"caduceus/internal/voicepcm"
 )
 
 // A voice made on the PC.
@@ -131,15 +134,16 @@ type voiceBox struct {
 	log *slog.Logger
 	cfg func() VoiceRef
 
-	mu     sync.Mutex
-	proc   *exec.Cmd
-	stdin  io.WriteCloser
-	out    *bufio.Reader
-	nextID int
-	last   string    // the language spoken last, for text that has no letters
-	avoid  time.Time // after a failure: not before this
-	ffmpeg string
-	looked bool
+	mu      sync.Mutex
+	proc    *exec.Cmd
+	stdin   io.WriteCloser
+	out     *bufio.Reader
+	nextID  int
+	last    string    // the language spoken last, for text that has no letters
+	avoid   time.Time // after a failure: not before this
+	ffmpeg  string
+	looked  bool
+	fastSTT atomic.Bool
 }
 
 func newVoiceBox(dir string, cfg func() VoiceRef, log *slog.Logger) *voiceBox {
@@ -213,12 +217,15 @@ func (v *voiceBox) stop() {
 }
 
 type voiceLine struct {
-	Type  string `json:"type"`
-	ID    int    `json:"id"`
-	OK    bool   `json:"ok"`
-	Rate  int    `json:"rate"`
-	Bytes int    `json:"bytes"`
-	Error string `json:"error"`
+	FastSTT    bool   `json:"fast_stt"`
+	Transcript string `json:"transcript"`
+	Encoding   string `json:"encoding"`
+	Type       string `json:"type"`
+	ID         int    `json:"id"`
+	OK         bool   `json:"ok"`
+	Rate       int    `json:"rate"`
+	Bytes      int    `json:"bytes"`
+	Error      string `json:"error"`
 }
 
 // readLocked reads one line of the helper and the sound after it. A helper that does not answer
@@ -285,6 +292,7 @@ func (v *voiceBox) startLocked(python string) error {
 		v.stopLocked()
 		return err
 	}
+	v.fastSTT.Store(hello.FastSTT)
 	v.log.Info("the local voice is running")
 	return nil
 }
@@ -349,10 +357,10 @@ var (
 // say makes the sound for a piece of text: the name of the voice, the sound packed for sending
 // and its kind.
 func (v *voiceBox) say(text string) (name string, sound []byte, mime string, err error) {
-	return v.sayWithProfiles(text, nil, "")
+	return v.sayWithProfiles(text, nil, "", "")
 }
 
-func (v *voiceBox) sayWithProfiles(text string, profiles map[string]string, preview string) (name string, sound []byte, mime string, err error) {
+func (v *voiceBox) sayWithProfiles(text string, profiles map[string]string, preview, mode string) (name string, sound []byte, mime string, err error) {
 	ref := v.cfg()
 	python, names := VoicesInstalled(v.dir)
 	if !ref.On || python == "" || len(names) == 0 {
@@ -386,6 +394,12 @@ func (v *voiceBox) sayWithProfiles(text string, profiles map[string]string, prev
 	if len(parts) > 1 {
 		ask = map[string]any{"parts": parts}
 	}
+	if omniName.MatchString(parts[0].Voice) {
+		ask["pack"] = true
+		if mode == "fast" || mode == "balanced" {
+			ask["mode"] = mode
+		}
+	}
 	v.mu.Lock()
 	if time.Now().Before(v.avoid) {
 		v.mu.Unlock()
@@ -393,7 +407,9 @@ func (v *voiceBox) sayWithProfiles(text string, profiles map[string]string, prev
 	}
 	hl, raw, err := v.askLocked(python, ask)
 	if err != nil {
-		if !strings.Contains(err.Error(), "nothing to say") {
+		// A refused phrase does not mean the worker is down. Back off only
+		// after a transport/startup failure, never for a valid worker reply.
+		if v.proc == nil {
 			v.avoid = time.Now().Add(voiceRest)
 		}
 		v.mu.Unlock()
@@ -401,6 +417,10 @@ func (v *voiceBox) sayWithProfiles(text string, profiles map[string]string, prev
 	}
 	if preview == "" {
 		v.last = lang
+	}
+	if hl.Encoding == "mp3" {
+		v.mu.Unlock()
+		return name, raw, "audio/mpeg", nil
 	}
 	ffmpeg := v.ffmpegLocked()
 	v.mu.Unlock()
@@ -477,7 +497,7 @@ func wavOf(raw []byte, rate int) []byte {
 
 // speakLocally has the local voice read the text of a request. It returns the answer for the
 // phone, or the reason there is none: "off", "language", "empty" or "failed".
-func (p *hermesProxy) speakLocally(r *http.Request) (reply map[string]string, none string) {
+func (p *hermesProxy) speakLocally(r *http.Request, binaryWriter http.ResponseWriter) (reply map[string]string, none string) {
 	if p.voice == nil {
 		return nil, "off"
 	}
@@ -487,12 +507,14 @@ func (p *hermesProxy) speakLocally(r *http.Request) (reply map[string]string, no
 		Text     string            `json:"text"`
 		Profiles map[string]string `json:"profiles"`
 		Preview  string            `json:"preview"`
+		Mode     string            `json:"mode"`
+		Binary   bool              `json:"binary"`
 	}
 	if err != nil || json.Unmarshal(body, &in) != nil || strings.TrimSpace(in.Text) == "" {
 		return nil, "empty"
 	}
 	began := time.Now()
-	name, sound, mime, err := p.voice.sayWithProfiles(in.Text, in.Profiles, in.Preview)
+	name, sound, mime, err := p.voice.sayWithProfiles(in.Text, in.Profiles, in.Preview, in.Mode)
 	switch {
 	case err == errVoiceOff:
 		return nil, "off"
@@ -505,6 +527,12 @@ func (p *hermesProxy) speakLocally(r *http.Request) (reply map[string]string, no
 		return nil, "failed"
 	}
 	p.voice.log.Debug("spoken by the local voice", "voice", name, "letters", len([]rune(in.Text)), "ms", time.Since(began).Milliseconds())
+	if in.Binary && binaryWriter != nil && mime == "audio/mpeg" {
+		binaryWriter.Header().Set("Content-Type", mime)
+		binaryWriter.Header().Set("Content-Length", itoa(len(sound)))
+		binaryWriter.Write(sound)
+		return nil, ""
+	}
 	return map[string]string{
 		"data_url":  "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(sound),
 		"mime_type": mime,
@@ -534,7 +562,54 @@ func (p *hermesProxy) voiceState() map[string]any {
 			}
 		}
 	}
-	return map[string]any{"on": on, "languages": languages, "profiles": profiles, "chosen": chosen}
+	return map[string]any{"on": on, "languages": languages, "profiles": profiles, "chosen": chosen, "synthesis_modes": len(profiles) > 0, "fast_stt": on && p.voice.fastSTT.Load()}
+}
+
+// An explicit request from a paired phone. Never forward a local-only recording
+// to another service, even if the cached model or the voice worker is missing.
+func (p *hermesProxy) handleFastSTT(w http.ResponseWriter, r *http.Request) {
+	v := p.voice
+	if v == nil || !v.cfg().On || !v.fastSTT.Load() {
+		http.Error(w, "local recognition unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	language := r.URL.Query().Get("language")
+	if language != "" && (len(language) != 2 || strings.Trim(language, "abcdefghijklmnopqrstuvwxyz") != "") {
+		http.Error(w, "invalid language", http.StatusBadRequest)
+		return
+	}
+	const maxPCM = 21 * 16000 * 2
+	limit := int64(maxPCM)
+	media := r.Header.Get("Content-Type")
+	switch media {
+	case voicepcm.MediaType:
+		limit /= 4
+	case "application/octet-stream": // uncompressed PCM from earlier Android builds
+	default:
+		http.Error(w, "unsupported microphone format", http.StatusUnsupportedMediaType)
+		return
+	}
+	pcm, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	if err != nil || media != voicepcm.MediaType && len(pcm)%2 != 0 {
+		http.Error(w, "invalid audio", http.StatusBadRequest)
+		return
+	}
+	if media == voicepcm.MediaType {
+		pcm = voicepcm.Unpack(pcm)
+	}
+	python, _ := VoicesInstalled(v.dir)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if r.Context().Err() != nil {
+		return
+	}
+	hl, _, err := v.askLocked(python, map[string]any{"pcm": base64.StdEncoding.EncodeToString(pcm), "language": language})
+	if err != nil {
+		http.Error(w, "local recognition failed", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"transcript": hl.Transcript, "ok": true})
 }
 
 func (p *hermesProxy) handleVoiceState(w http.ResponseWriter, _ *http.Request) {
@@ -546,14 +621,16 @@ func (p *hermesProxy) handleVoiceState(w http.ResponseWriter, _ *http.Request) {
 // Nobody else is asked.
 func (p *hermesProxy) handleLocalSpeak(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	reply, none := p.speakLocally(r)
+	reply, none := p.speakLocally(r, w)
 	if none != "" {
 		state := p.voiceState()
 		state["none"] = none
 		json.NewEncoder(w).Encode(state)
 		return
 	}
-	json.NewEncoder(w).Encode(reply)
+	if reply != nil {
+		json.NewEncoder(w).Encode(reply)
+	}
 }
 
 // handleDirectSpeak answers a request for speech made at Hermes's own path, as apps before this
@@ -563,7 +640,7 @@ func (p *hermesProxy) handleLocalSpeak(w http.ResponseWriter, r *http.Request) {
 func (p *hermesProxy) handleDirectSpeak(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if r.Method == http.MethodPost && r.URL.Path == SpeakPath {
-		if reply, none := p.speakLocally(r); none == "" {
+		if reply, none := p.speakLocally(r, nil); none == "" {
 			json.NewEncoder(w).Encode(reply)
 			return
 		}

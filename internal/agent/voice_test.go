@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"testing"
+
+	"caduceus/internal/voicelang"
 )
 
 func TestLanguageOfText(t *testing.T) {
@@ -30,7 +32,7 @@ func TestLanguageOfText(t *testing.T) {
 		"A capital da França é Paris. Hoje o tempo está muito bom.":        "pt",
 		"Hyvää huomenta, tänään sää näyttää hyvältä.":                      "?",
 	} {
-		if got := languageOf(text); got != want {
+		if got := voicelang.Detect(text); got != want {
 			t.Errorf("%q: got %q, want %q", text, got, want)
 		}
 	}

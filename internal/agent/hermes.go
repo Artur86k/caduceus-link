@@ -430,6 +430,9 @@ func (p *hermesProxy) handle(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == LocalSpeakPath:
 		p.handleLocalSpeak(w, r) // the voice of this PC, and nobody else
 		return
+	case r.Method == http.MethodPost && r.URL.Path == "/caduceus/transcribe":
+		p.handleFastSTT(w, r)
+		return
 	case r.Method == http.MethodPost && r.URL.Path == HermesSpeakPath:
 		// The phone asks for Hermes's voice, which it does only when its user allowed that.
 		r.URL.Path, r.URL.RawPath = SpeakPath, ""

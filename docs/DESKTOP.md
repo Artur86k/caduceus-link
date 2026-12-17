@@ -164,6 +164,23 @@ On Android, open **Settings → Voice → Voice of the PC** and tap a language. 
 
 To add a profile, put a mono 24 kHz WAV file and its exact UTF-8 transcript in `C:\OmniVoice\omni-voices` or the corresponding folder under your chosen root. Use a clear 3–10 second clip you have permission to use. For example, name the files `en_US-River-OmniVoice.wav` and `en_US-River-OmniVoice.txt`. Use a name of up to 32 letters (A–Z, a–z), digits or underscores. The available locale prefixes are `en_US`, `de_DE`, `es_ES`, `fr_FR`, `ru_RU`, `uk_UA` and `zh_CN`. Open Preferences to select the new entry.
 
+#### Voice Lock and faster conversations
+
+These settings require the updated Desktop and Android builds. They are separate from the public 0.1.18 release.
+
+**Voice Lock** is optional. In Android **Settings → Voice**, choose a speaker for each language and turn on **Voice Lock**. The app saves the switch for this paired PC. With PC voices active, it uses the opening language to choose one speaker for the entire reply. The next reply can use a different language. **Read aloud** uses the full text to choose a single speaker. A missing speaker stops playback and leaves the text on screen. Android and online voices will not take over.
+
+If OmniVoice generates silence, Desktop retries the same speaker at full quality. If the retry fails, you can tap **Read aloud** to try the completed reply again. The lock keeps the same reference recording. Pitch and phrasing can still vary. For bilingual reading with a different voice for each language, leave the switch off.
+
+1. In Android **Settings → Voice**, choose **Use PC voices** if the phone is currently doing the reading. Leave **Allow a voice from the internet** off for local speech. Choose a speaker for each language or keep the PC default.
+2. Under **Voice generation**, choose **Fast** for a quicker start, **Balanced** for the default, or **Quality** for the original generation settings. These use 8, 12 and 16 OmniVoice steps respectively. Try Quality if Fast mispronounces names or sounds uneven.
+3. Optionally enable **Fast local recognition** before starting a hands-free conversation. This uses multilingual Whisper Base on the PC CPU. The smaller model can miss words. Turn it off to return to the recognition service configured in Hermes. The switch only affects hands-free speech. It does not change the chat model or where the transcript goes.
+4. In **Settings → Hands-free conversation**, choose **Short** for an 800 ms pause between turns. Use **Normal** if replies interrupt your pauses. If the microphone misses your voice, turn off **Interrupt by speaking** and tap to interrupt instead.
+
+Fast recognition requires an active OmniVoice worker with `faster-whisper` installed in its Python environment and `Systran/faster-whisper-base` already in its local Hugging Face cache. The worker loads the model on first use without downloading anything. If it becomes unavailable, the conversation stops with a message. The app does not switch recognition services on its own.
+
+With fast recognition enabled, the phone sends completed microphone phrases as 16 kHz mono IMA ADPCM over the encrypted link. Desktop returns 24 kHz mono MP3 at 48 kbps when an encoder is available. Voice generation and recognition settings are saved separately for each paired PC.
+
 ### Piper
 
 In PowerShell:

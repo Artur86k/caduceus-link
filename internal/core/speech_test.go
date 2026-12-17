@@ -1,6 +1,35 @@
 package core
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestLocalOpeningPhrase(t *testing.T) {
+	text := "We can start speaking before this very long sentence reaches the very last word"
+	for _, mode := range []string{"fast", "balanced", "quality", ""} {
+		s := &speech{mode: mode}
+		for _, r := range text {
+			s.pending += string(r)
+			s.cut(false)
+		}
+		if mode == "fast" || mode == "balanced" {
+			if len(s.pieces) != 1 || len(s.pieces[0].text) > 48 {
+				t.Fatalf("%s needs an early, bounded first phrase", mode)
+			}
+		} else if len(s.pieces) != 0 {
+			t.Fatalf("%s must keep natural sentence breaks", mode)
+		}
+		s.cut(true)
+		var parts []string
+		for _, p := range s.pieces {
+			parts = append(parts, p.text)
+		}
+		if strings.Join(parts, " ") != text {
+			t.Fatal(mode, parts)
+		}
+	}
+}
 
 func pieces(text string) []string {
 	s := &speech{}

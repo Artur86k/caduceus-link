@@ -494,7 +494,36 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var speakers by mutableStateOf(savedSpeakers())
         private set
 
-    private fun applySpeechSettings() = Link.speakMode(speakOnPhone, onlineVoice, speakers)
+    var synthesisModes by mutableStateOf(false)
+        private set
+    var voiceLock by mutableStateOf(prefs.getBoolean(own("voice_lock"), false))
+        private set
+
+    fun changeVoiceLock(on: Boolean) {
+        voiceLock = on
+        prefs.edit().putBoolean(own("voice_lock"), on).apply()
+        applySpeechSettings()
+    }
+    var fastRecognitionAvailable by mutableStateOf(false)
+        private set
+    var fastRecognition by mutableStateOf(prefs.getBoolean(own("fast_stt"), false))
+        private set
+
+    fun changeFastRecognition(on: Boolean) {
+        fastRecognition = on
+        prefs.edit().putBoolean(own("fast_stt"), on).apply()
+    }
+    var synthesisMode by mutableStateOf(prefs.getString(own("synthesis_mode"), "balanced") ?: "balanced")
+        private set
+
+    fun chooseSynthesisMode(mode: String) {
+        if (mode !in listOf("fast", "balanced", "quality")) return
+        synthesisMode = mode
+        prefs.edit().putString(own("synthesis_mode"), mode).apply()
+        applySpeechSettings()
+    }
+
+    private fun applySpeechSettings() = Link.speakMode(speakOnPhone, onlineVoice, speakers, synthesisMode, voiceLock)
 
     fun selectSpeaker(lang: String, id: String) {
         if (id.isNotEmpty() && id !in pcSpeakers[lang].orEmpty()) return
@@ -505,7 +534,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun previewSpeaker(lang: String, id: String, dest: File) {
         val pc = pcId
-        val body = JSONObject().put("preview", id).put("text", voiceSample("$lang-"))
+        val body = JSONObject().put("preview", id).put("text", voiceSample("$lang-")).put("mode", synthesisMode)
         val reply = Link.post("/caduceus/speak", body)
         check(reply.optString("voice") == id)
         val audio = reply.getString("data_url").substringAfter("base64,", "")
@@ -1813,7 +1842,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             runCatching { Link.forget() }
             // What the app kept for that PC goes with it. Chats with the model alone are kept: they live on the phone.
             val e = prefs.edit()
-            for (name in listOf("models_main", "models_clean", "model_pick_main", "model_pick_clean", "temp_chats", "local_speakers")) e.remove(own(name, gone))
+            for (name in listOf("models_main", "models_clean", "model_pick_main", "model_pick_clean", "temp_chats", "local_speakers", "voice_lock", "synthesis_mode", "fast_stt", "stt_language")) e.remove(own(name, gone))
             e.apply()
             if (gone.isNotEmpty()) runCatching { File(ctx.filesDir, "media-$gone").deleteRecursively() }
             Pcs.save(ctx, rest)
@@ -1838,6 +1867,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** What the app holds in memory for the PC in use, read again after the PC changed. */
     private fun readPcState() {
         speakers = savedSpeakers()
+        synthesisMode = prefs.getString(own("synthesis_mode"), "balanced") ?: "balanced"
+        synthesisModes = false
+        voiceLock = prefs.getBoolean(own("voice_lock"), false)
+        fastRecognitionAvailable = false
+        fastRecognition = prefs.getBoolean(own("fast_stt"), false)
+        speechLanguage = prefs.getString(own("stt_language"), "").orEmpty()
         modelLists = mapOf(false to storedModels(own("models_main")), true to storedModels(own("models_clean")))
         modelsAsked.clear()
         modelsError = null
@@ -3219,6 +3254,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         // The app's own echo canceller stays off: measured on a real phone, the loudspeaker changes
         // the sound too much for it, while the phone's own echo removal works well.
         val o = JSONObject().put("echo_off", true).put("echo_free", echoFree)
+        if (fastRecognition) {
+            o.put("fast_stt", true).put("language", speechLanguage)
+            if (turnGap == 800) o.put("phrase_gap_ms", 340)
+        }
         tuning()?.let { t -> t.keys().forEach { o.put(it, t.get(it)) } }
         return o
     }
@@ -3458,6 +3497,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     // An answer of nothing but a smiley has no sound at all. The conversation goes on listening.
                     if (talkOn && !busy && !audio.isPlaying && talkPhase == Talk.Thinking) talkPhase = Talk.Listening
                 }
+                "locked_error" -> {
+                    // The text still arrives. Do not retry the whole answer
+                    // through a different voice if the first piece failed.
+                    streamHeard = true
+                    unheard = null
+                    audio.endPlaying()
+                    message = tr("The selected PC voice could not continue. Try reading the reply again.")
+                    if (talkOn && !audio.isPlaying && !busy) talkPhase = Talk.Listening
+                }
                 "error", "fallback" -> {
                     audio.endPlaying()
                     readUnheard()
@@ -3467,6 +3515,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             "wake" -> onWake(e)
             "suggest" -> onSuggest(e)
             "voice" -> if (talkOn) when (e.str("e")) {
+                "recognizer_error" -> {
+                    endTalk()
+                    message = tr("Fast recognition is unavailable. Check the PC or turn it off in Voice settings.")
+                }
                 "level" -> {
                     talkLevel = e.optDouble("v", 0.0).toFloat()
                     // Loudness alone never ends an answer. It used to: sound that went on while the
@@ -3679,7 +3731,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var voiceBusy by mutableStateOf(false)
 
     /** The language Hermes expects to hear in voice conversations; "" when it finds out by itself. */
-    var speechLanguage by mutableStateOf("")
+    var speechLanguage by mutableStateOf(prefs.getString(own("stt_language"), "").orEmpty())
 
     /**
      * Sets the language of voice conversations. Hermes is told which language it will hear, and
@@ -3691,6 +3743,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             runCatching { Link.setSpeechLanguage(code) }
                 .onSuccess {
                     speechLanguage = code
+                    prefs.edit().putString(own("stt_language"), code).apply()
                     val fits = code.isEmpty() || voiceName.contains("Multilingual") || (voiceName.startsWith("$code-") && code != "ru")
                     if (!fits && voiceProvider == "edge") NATIVE_VOICE[code]?.let { changeVoice(it) }
                 }
@@ -3699,14 +3752,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadVoice() {
+        val pc = pcId
         viewModelScope.launch {
             runCatching { Link.voice() }.onSuccess {
+                if (pc != pcId) return@onSuccess
                 voiceProvider = it.first
                 voiceName = it.second
                 speechLanguage = it.third
+                prefs.edit().putString(own("stt_language"), it.third).apply()
             }
         }
-        val pc = pcId
         viewModelScope.launch {
             val info = runCatching { Link.post("/caduceus/voice", JSONObject()) }.getOrNull()
             val legacy = if (info == null) runCatching { Link.localVoice() }.getOrNull() else null
@@ -3714,6 +3769,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             val langs = info?.optJSONArray("languages")
             val codes = List(langs?.length() ?: 0) { langs!!.getString(it) }
             pcVoice = if (info == null) legacy else info.optBoolean("on") to codes
+            synthesisModes = info?.optBoolean("synthesis_modes") == true
+            fastRecognitionAvailable = info?.optBoolean("fast_stt") == true
             pcSpeakers = codes.associateWith { code ->
                 val names = info?.optJSONObject("profiles")?.optJSONArray(code)
                 List(names?.length() ?: 0) { names!!.getString(it) }

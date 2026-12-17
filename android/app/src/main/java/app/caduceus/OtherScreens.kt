@@ -404,6 +404,28 @@ private fun PcVoice(model: AppModel) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (voice?.first == true && model.speakOnPhone) {
+            OutlinedButton(onClick = { model.changeSpeakOnPhone(false) }, enabled = !model.talkOn) {
+                Text(tr("Use PC voices"))
+            }
+        }
+        if (model.synthesisModes && model.pcSpeakers.isNotEmpty()) {
+            Text(tr("Voice generation"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                for ((mode, title) in listOf("fast" to "Fast", "balanced" to "Balanced", "quality" to "Quality")) {
+                    val active = model.synthesisMode == mode
+                    androidx.compose.material3.FilterChip(
+                        selected = active, onClick = { model.chooseSynthesisMode(mode) },
+                        label = { Text(tr(title)) }, enabled = !model.talkOn && !model.busy,
+                    )
+                }
+            }
+            Text(tr(when (model.synthesisMode) {
+                "fast" -> "Starts sooner. Pronunciation may vary."
+                "quality" -> "Full sentences and more natural pauses."
+                else -> "Shorter first phrases with more detail than Fast."
+            }), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         for (code in model.pcSpeakers.keys.sortedBy { language(it) }) {
             Row(Modifier.fillMaxWidth().clickable { editing = code }.padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -792,7 +814,17 @@ private fun settingsOf(model: AppModel, link: LinkState, onUnpair: () -> Unit): 
         "Every finished reply is spoken. Replies to voice messages are always spoken.",
         { model.speakReplies },
     ) { if (it != model.speakReplies) model.toggleSpeakReplies() },
-    Setting(Section.Voice, listOf("Voice of the PC")) { PcVoice(model) },
+    Setting(Section.Voice, listOf("Voice of the PC", "Voice generation", "Fast", "Balanced", "Quality")) { PcVoice(model) },
+    switch(
+        Section.Voice, "Voice Lock",
+        "Keep the same PC voice throughout each reply. If it fails, stop reading instead of switching voices.",
+        { model.voiceLock }, { !model.speakOnPhone && (model.synthesisModes || model.voiceLock) },
+    ) { model.changeVoiceLock(it) },
+    switch(
+        Section.Voice, "Fast local recognition",
+        "Use the smaller Whisper model on this PC for hands-free conversations. It may miss more words. Applies next time you start talking.",
+        { model.fastRecognition }, { model.fastRecognitionAvailable || model.fastRecognition },
+    ) { model.changeFastRecognition(it) },
     Setting(
         Section.Voice,
         listOf(

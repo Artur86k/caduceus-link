@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"caduceus/internal/voicelang"
 )
 
 // Speaking while the answer is still being written.
@@ -32,7 +34,8 @@ import (
 // Cutting here also lets the first words be spoken sooner: the first piece is sent off as soon as
 // a first sentence, or a first long clause, is complete.
 
-// Who reads a piece aloud is decided in this order:
+// Voice Lock pins the initial profile and refuses substitutions. With
+// Voice Lock off, who reads a piece aloud is decided in this order:
 //
 //  1. the voice made on the PC, when there is one for the language of the piece;
 //  2. Hermes's voice, but only when the user allowed it: by default that is a service on the
@@ -47,6 +50,8 @@ const (
 
 // localVoice is what the phone knows about the voice made on the PC.
 type localVoice struct {
+	chosen    map[string]string
+	modes     bool
 	on        bool
 	languages []string
 	at        time.Time // when it was found out; zero: never
@@ -71,31 +76,34 @@ func (c *Core) LocalVoice() (on bool, languages []string) {
 		return known.on, known.languages
 	}
 	var out struct {
-		On        bool     `json:"on"`
-		Languages []string `json:"languages"`
+		On        bool              `json:"on"`
+		Languages []string          `json:"languages"`
+		Modes     bool              `json:"synthesis_modes"`
+		Chosen    map[string]string `json:"chosen"`
 	}
 	// A PC whose agent knows nothing of a local voice passes the question on to Hermes, which
 	// answers that there is no such page. That is a "no" as well.
 	if b, err := c.Get(localVoicePath); err == nil {
 		json.Unmarshal(b, &out)
 	}
-	c.setLocalVoice(out.On, out.Languages)
+	c.setLocalVoice(out.On, out.Languages, out.Modes, out.Chosen)
 	return out.On, out.Languages
 }
 
-func (c *Core) setLocalVoice(on bool, languages []string) {
+func (c *Core) setLocalVoice(on bool, languages []string, modes bool, chosen map[string]string) {
 	c.mu.Lock()
-	c.localVoice = localVoice{on: on, languages: languages, at: time.Now()}
+	c.localVoice = localVoice{on: on, languages: languages, modes: modes, chosen: chosen, at: time.Now()}
 	c.mu.Unlock()
 }
 
 // piece is one stretch of the answer with the sound made for it.
 type piece struct {
-	text     string
-	audio    [][]byte
-	rate     int
-	finished bool
-	aloud    bool // Hermes's voice is not available for it: the phone speaks it
+	lockFailed bool
+	text       string
+	audio      [][]byte
+	rate       int
+	finished   bool
+	aloud      bool // Hermes's voice is not available for it: the phone speaks it
 }
 
 // What NextAudio hands to the player is not always raw sound. A piece that begins with one of
@@ -120,8 +128,11 @@ func (c *Core) SetSpeakOnPhone(on bool) {
 }
 
 type speech struct {
-	c  *Core
-	id int64
+	// A non-nil map forbids fallback, even if Desktop has no voices.
+	locked   map[string]string
+	narrator string // set by the single locked worker before the first synthesis
+	c        *Core
+	id       int64
 
 	mu      sync.Mutex
 	cond    *sync.Cond
@@ -133,6 +144,7 @@ type speech struct {
 	stopped bool
 	began   time.Time // when the first text arrived
 	slow    bool      // the voice is one of the slow ones: start with very short pieces
+	mode    string    // early clause boundaries for the local voice
 	refused int       // pieces in a row that the speech service would not speak
 	avoid   time.Time // do not ask the speech service before this moment
 }
@@ -195,6 +207,7 @@ func (c *Core) NextAudio(wait time.Duration) ([]byte, bool) { return c.audio.pop
 //	{"e":"phone","chars":35}                  a stretch of text is spoken by the phone's own voice
 //	{"e":"end"}                               everything was spoken and delivered
 //	{"e":"fallback"}                          nothing at all could be spoken this way
+//	{"e":"locked_error"}                      the chosen speaker failed, no substitution
 func (c *Core) SpeakStart() error {
 	c.SpeakStop()
 	c.mu.Lock()
@@ -205,7 +218,7 @@ func (c *Core) SpeakStart() error {
 	}
 	c.mu.Lock()
 	never := c.voiceKnownAt.IsZero()
-	online, onPhone := c.onlineVoice, c.speakOnPhone
+	online, onPhone := c.onlineVoice && !c.voiceLock, c.speakOnPhone
 	c.mu.Unlock()
 	local := false
 	if !onPhone {
@@ -216,17 +229,22 @@ func (c *Core) SpeakStart() error {
 	}
 	c.mu.Lock()
 	c.speechSeq++
-	// Short first pieces are for a slow voice, and the only slow one is Hermes's.
 	sp := &speech{c: c, id: c.speechSeq, slow: online && !local && !onPhone && strings.Contains(c.voiceKnown, "Multilingual")}
+	sp.locked = c.lockedVoices()
+	if local && c.localVoice.modes {
+		sp.mode = c.voiceMode
+	}
 	sp.cond = sync.NewCond(&sp.mu)
 	c.speech = sp
 	c.mu.Unlock()
 	c.audio.clear()
-	if online && !onPhone {
+	if online && !onPhone && sp.locked == nil {
 		go c.voiceForSpeech() // find out which voice speaks, if that is not known: the pieces depend on it
 	}
 	go sp.maker()
-	go sp.maker() // two at a time: the next piece is made while the present one still arrives
+	if sp.locked == nil {
+		go sp.maker() // a locked stream uses one ordered worker and stops on the first failure
+	}
 	go sp.feeder()
 	return nil
 }
@@ -332,7 +350,7 @@ func pieceSize(n int, slow bool) (least, clause, words int) {
 func (s *speech) cut(final bool) {
 	for {
 		r := []rune(s.pending)
-		n := cutPoint(r, len(s.pieces), s.slow)
+		n := cutPoint(r, len(s.pieces), s.slow, s.mode)
 		if n <= 0 {
 			break
 		}
@@ -369,8 +387,18 @@ func unspaced(r rune) bool {
 
 // cutPoint returns how many characters from the front make a piece, or 0 when the text has to
 // grow first. A piece ends where a sentence ends, once it is long enough.
-func cutPoint(r []rune, made int, slow bool) int {
+func cutPoint(r []rune, made int, slow bool, mode string) int {
 	least, clause, words := pieceSize(made, slow)
+	// Begin synthesis before a long opening sentence is complete. Keep later
+	// pieces long enough for the voice to preserve its cadence.
+	if made == 0 {
+		switch mode {
+		case "fast":
+			least, clause, words = 9, 17, 30
+		case "balanced":
+			least, clause, words = 12, 24, 48
+		}
+	}
 	weight := 0 // letters so far; a Chinese or Japanese character says as much as two or three letters
 	lastClause, lastSpace := 0, 0
 	for i, ch := range r {
@@ -437,8 +465,15 @@ func (s *speech) maker() {
 		s.c.mu.Unlock()
 
 		spoken := false
-		if !onPhone {
+		if s.locked != nil || !onPhone {
 			spoken = s.sayLocally(p, first, began) // the voice made on the PC goes first
+		}
+		if s.locked != nil && !spoken {
+			s.mu.Lock()
+			p.lockFailed, p.finished = true, true
+			s.mu.Unlock()
+			s.cond.Broadcast()
+			return
 		}
 
 		// Hermes's voice is asked only when the user allowed it. A voice does not read every
@@ -540,23 +575,70 @@ func (c *Core) SetVoiceProfiles(profiles map[string]string) {
 	c.mu.Unlock()
 }
 
+func (c *Core) SetVoiceMode(mode string) {
+	c.mu.Lock()
+	c.voiceMode = mode
+	c.mu.Unlock()
+}
+
+func (c *Core) SetVoiceLock(on bool) {
+	c.mu.Lock()
+	c.voiceLock = on
+	c.mu.Unlock()
+}
+
+// Snapshot at the start of an answer. Missing selections must not silently
+// become another speaker. Only the phone's explicit local TTS setting wins.
+// Caller holds c.mu.
+func (c *Core) lockedVoices() map[string]string {
+	if !c.voiceLock || c.speakOnPhone {
+		return nil
+	}
+	voices := make(map[string]string)
+	if c.localVoice.on && c.localVoice.modes {
+		for lang, id := range c.localVoice.chosen {
+			voices[lang] = id
+		}
+		for lang, id := range c.voiceProfiles {
+			voices[lang] = id
+		}
+	}
+	return voices
+}
+
 // localSpeech asks the voice made on the PC for speech. It returns nil without an error when
 // the PC has no voice for the text.
-func (c *Core) localSpeech(body []byte) ([]byte, error) {
+func (c *Core) localSpeech(text string, binary bool, voices map[string]string, mode string) ([]byte, error) {
+	if voices != nil {
+		return c.pinnedSpeech(text, binary, voices[voicelang.Narrator(text)], mode)
+	}
 	if on, _ := c.LocalVoice(); !on {
 		return nil, nil
 	}
 	c.mu.Lock()
-	profiles := c.voiceProfiles
+	profiles, modes := c.voiceProfiles, c.localVoice.modes
 	c.mu.Unlock()
+	payload := map[string]any{"text": text}
 	if len(profiles) > 0 {
-		var payload map[string]any
-		if err := json.Unmarshal(body, &payload); err != nil {
-			return nil, err
-		}
 		payload["profiles"] = profiles
-		body, _ = json.Marshal(payload)
 	}
+	if modes {
+		payload["mode"], payload["binary"] = mode, binary
+	}
+	return c.askLocalVoice(payload)
+}
+
+// The preview route already enforces an exact installed profile, without
+// splitting foreign words off or using the PC's previous language.
+func (c *Core) pinnedSpeech(text string, binary bool, id, mode string) ([]byte, error) {
+	if id == "" {
+		return nil, ErrNoVoice
+	}
+	return c.askLocalVoice(map[string]any{"text": text, "preview": id, "mode": mode, "binary": binary})
+}
+
+func (c *Core) askLocalVoice(payload map[string]any) ([]byte, error) {
+	body, _ := json.Marshal(payload)
 	answer, err := c.PostJSON(speakLocalPath, body)
 	if err != nil {
 		return nil, err
@@ -566,7 +648,7 @@ func (c *Core) localSpeech(body []byte) ([]byte, error) {
 	}
 	if json.Unmarshal(answer, &out) == nil && out.None != "" {
 		if out.None == "off" {
-			c.setLocalVoice(false, nil) // switched off on the PC a moment ago: no need to ask again soon
+			c.setLocalVoice(false, nil, false, nil) // switched off on the PC a moment ago: no need to ask again soon
 		}
 		return nil, nil
 	}
@@ -576,17 +658,27 @@ func (c *Core) localSpeech(body []byte) ([]byte, error) {
 // sayLocally has the voice made on the PC speak a piece. It returns false when the PC has no
 // voice for it, which is no failure: somebody else speaks then.
 func (s *speech) sayLocally(p *piece, report bool, began time.Time) bool {
-	body, _ := json.Marshal(map[string]string{"text": p.text})
-	answer, err := s.c.localSpeech(body)
+	var answer []byte
+	var err error
+	if s.locked != nil {
+		if report {
+			s.narrator = s.locked[voicelang.Narrator(p.text)]
+		}
+		answer, err = s.c.pinnedSpeech(p.text, true, s.narrator, s.mode)
+	} else {
+		answer, err = s.c.localSpeech(p.text, true, nil, s.mode)
+	}
 	if err != nil || answer == nil {
 		return false
+	}
+	if len(answer) >= 200 && answer[0] == 0xff && answer[1]&0xe0 == 0xe0 {
+		return s.appendSound(p, answer, mp3Mark, p.text, report, began)
 	}
 	return s.take(p, answer, p.text, report, began)
 }
 
 // take adds the sound in an answer to the piece. It returns false when there is none in it.
 func (s *speech) take(p *piece, answer []byte, text string, report bool, began time.Time) bool {
-	c := s.c
 	var out struct {
 		DataURL string `json:"data_url"`
 	}
@@ -605,6 +697,11 @@ func (s *speech) take(p *piece, answer []byte, text string, report bool, began t
 	if !strings.Contains(head, "audio/mpeg") && !strings.Contains(head, "audio/mp3") {
 		mark = packedMark // some other packed format: the phone finds out which
 	}
+	return s.appendSound(p, sound, mark, text, report, began)
+}
+
+func (s *speech) appendSound(p *piece, sound, mark []byte, text string, report bool, began time.Time) bool {
+	c := s.c
 	s.mu.Lock()
 	if s.stopped {
 		s.mu.Unlock()
@@ -644,15 +741,20 @@ func (s *speech) feeder() {
 			s.mu.Unlock()
 			return
 		}
-		if s.playing >= len(s.pieces) { // every piece has been handed over
+		failed := s.playing < len(s.pieces) && s.pieces[s.playing].lockFailed
+		if failed || s.playing >= len(s.pieces) { // every available piece has been handed over
+			s.stopped = true
 			s.mu.Unlock()
-			if !c.currentSpeech(s) {
+			c.mu.Lock()
+			if c.speech != s {
+				c.mu.Unlock()
 				return
 			}
-			c.mu.Lock()
 			c.speech = nil
 			c.mu.Unlock()
-			if heard {
+			if failed {
+				c.emit(map[string]any{"t": "speech", "e": "locked_error"})
+			} else if heard {
 				c.emit(map[string]any{"t": "speech", "e": "end"})
 			} else {
 				c.emit(map[string]any{"t": "speech", "e": "fallback"})

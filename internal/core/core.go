@@ -16,6 +16,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -25,6 +26,7 @@ import (
 
 	"caduceus/internal/client"
 	"caduceus/internal/keys"
+	"caduceus/internal/voicepcm"
 	"caduceus/internal/ws"
 )
 
@@ -82,13 +84,15 @@ type Core struct {
 
 	speech        *speech // the answer being spoken, if any
 	speechSeq     int64
-	voiceKnown    string                        // the voice Hermes speaks with, as last found out
-	voiceKnownAt  time.Time                     // and when
-	phoneVoices   map[string]bool               // languages the phone's own voice speaks; nil while not known
-	speakOnPhone  bool                          // the phone's own voice speaks, not the voice of Hermes
-	onlineVoice   bool                          // the user allowed Hermes's voice, which may be a service on the internet
-	localVoice    localVoice                    // the voice made on the PC, as last found out
-	voiceProfiles map[string]string             // per-phone overrides, replaced as a unit
+	voiceKnown    string            // the voice Hermes speaks with, as last found out
+	voiceKnownAt  time.Time         // and when
+	phoneVoices   map[string]bool   // languages the phone's own voice speaks; nil while not known
+	speakOnPhone  bool              // the phone's own voice speaks, not the voice of Hermes
+	onlineVoice   bool              // the user allowed Hermes's voice, which may be a service on the internet
+	localVoice    localVoice        // the voice made on the PC, as last found out
+	voiceProfiles map[string]string // per-phone overrides, replaced as a unit
+	voiceMode     string
+	voiceLock     bool
 	plainSpeak    bool                          // the PC runs an agent from before the local voice: Hermes's voice is asked at its own path
 	waking        bool                          // a request to load the model is on its way
 	raw           map[string]context.CancelFunc // answers being written in chats with the model alone
@@ -788,6 +792,27 @@ func (c *Core) Transcribe(file, mime string) (string, error) {
 	return c.TranscribeBytes(b, mime)
 }
 
+// fastTranscript carries 16 kHz mono speech over the encrypted PC link.
+// An unavailable offline recognizer must never fall back to a cloud service.
+func (c *Core) fastTranscript(pcm []byte, language string) (string, error) {
+	if len(pcm)%4 != 0 {
+		return "", errors.New("incomplete microphone frame")
+	}
+	resp, err := c.do(http.MethodPost, "/caduceus/transcribe?language="+url.QueryEscape(language), voicepcm.Pack(pcm), voicepcm.MediaType)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	var result struct {
+		OK         bool   `json:"ok"`
+		Transcript string `json:"transcript"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 65536)).Decode(&result); err != nil || !result.OK {
+		return "", errors.New("offline recognizer unavailable")
+	}
+	return result.Transcript, nil
+}
+
 // TranscribeBytes is Transcribe for a recording that is already in memory.
 func (c *Core) TranscribeBytes(b []byte, mime string) (string, error) {
 	body, _ := json.Marshal(map[string]string{"data_url": "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(b), "mime_type": mime})
@@ -814,8 +839,16 @@ var ErrNoVoice = errors.New("The PC has no voice of its own for this text, and a
 // Hermes's voice is asked only when the user allowed it.
 func (c *Core) Speak(text, destBase string) (string, error) {
 	body, _ := json.Marshal(map[string]string{"text": text})
-	out, err := c.localSpeech(body)
+	c.LocalVoice()
+	c.mu.Lock()
+	voices := c.lockedVoices()
+	mode := c.voiceMode
+	c.mu.Unlock()
+	out, err := c.localSpeech(text, false, voices, mode)
 	if out == nil {
+		if voices != nil {
+			return "", ErrNoVoice
+		}
 		c.mu.Lock()
 		online := c.onlineVoice
 		c.mu.Unlock()

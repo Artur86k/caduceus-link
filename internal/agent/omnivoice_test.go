@@ -50,7 +50,7 @@ func TestSpeakerProfiles(t *testing.T) {
 	if len(catalog["profiles"].(map[string][]string)["en"]) != 2 {
 		t.Fatal(catalog)
 	}
-	if _, _, _, err := box.sayWithProfiles("hello", nil, "unknown"); err != errNotLocal {
+	if _, _, _, err := box.sayWithProfiles("hello", nil, "unknown", ""); err != errNotLocal {
 		t.Fatal(err)
 	}
 	for _, text := range []string{"I can help with that.", "What would you like to do next?"} {
@@ -70,6 +70,13 @@ func TestOmniVoiceGPU(t *testing.T) {
 	v.warm()
 	if v.proc == nil {
 		t.Fatal("voice did not warm up")
+	}
+	// A short final sentence can decode to silence at eight steps. The
+	// worker must retry the same speaker and stay ready for the next turn.
+	_, names := VoicesInstalled(v.dir)
+	ru := pick("ru", VoiceRef{}, names)
+	if _, audio, _, err := v.sayWithProfiles("Спокойной ночи.", nil, ru, "fast"); err != nil || len(audio) < 1000 {
+		t.Errorf("short Fast ending: %d bytes, %v", len(audio), err)
 	}
 	for _, q := range []struct{ lang, text string }{
 		{"ru", "Да, я здесь. Чем могу помочь?"},
