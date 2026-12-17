@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -9,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"caduceus/internal/voicelang"
 )
 
 // Talking to the language model directly.
@@ -152,7 +155,8 @@ func (p *hermesProxy) handleModelChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var picked struct {
-		Model string `json:"model"` // the model picked in the app, if any
+		Model  string                 `json:"model"` // the model picked in the app, if any
+		Speech *voicelang.InlineVoice `json:"inline_voice"`
 	}
 	json.Unmarshal(fromPhone, &picked)
 	base, model, fallback, err := directModel(look, p.client, config, picked.Model)
@@ -197,6 +201,19 @@ func (p *hermesProxy) handleModelChat(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(resp.StatusCode)
 	flusher, _ := w.(http.Flusher)
+	if opt := picked.Speech; opt != nil && p.voice != nil && resp.StatusCode == 200 && len(opt.Tag) == 26 && !strings.ContainsAny(opt.Tag, " \r\n") {
+		streamShortReply(w, resp.Body, *opt, func(text, voice string) []byte {
+			if r.Context().Err() != nil {
+				return nil
+			}
+			_, data, mime, err := p.voice.sayWithProfiles(text, nil, voice, "realtime")
+			if err != nil || mime != "audio/mpeg" {
+				return nil
+			}
+			return data
+		})
+		return
+	}
 	buf := make([]byte, 8192)
 	for {
 		n, err := resp.Body.Read(buf)
@@ -209,6 +226,65 @@ func (p *hermesProxy) handleModelChat(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if err != nil {
+			return
+		}
+	}
+}
+
+// Pass text through immediately. For short answers only, insert one SSE
+// comment before DONE so the phone need not send the same text back to the PC.
+func streamShortReply(w http.ResponseWriter, src io.Reader, opt voicelang.InlineVoice, speak func(string, string) []byte) {
+	rd := bufio.NewReaderSize(src, 65536)
+	var reply strings.Builder
+	flusher, _ := w.(http.Flusher)
+	eligible := true
+	for {
+		line, err := rd.ReadSlice('\n')
+		if err != nil {
+			eligible = false
+		}
+		if eligible && bytes.HasPrefix(line, []byte("data:")) {
+			data := bytes.TrimSpace(line[5:])
+			if bytes.Equal(data, []byte("[DONE]")) {
+				eligible = false
+				text := strings.TrimSpace(reply.String())
+				id := opt.Voices[voicelang.Narrator(text)]
+				if id != "" && voicelang.ShortReply(text) {
+					if audio := speak(text, id); len(audio) >= 200 && len(audio) <= 128<<10 {
+						payload, _ := json.Marshal(voicelang.InlineAudio{Voice: id, Text: text, MP3: audio})
+						if _, e := w.Write(append(append([]byte(":"+opt.Tag+" "), payload...), '\n', '\n')); e != nil {
+							return
+						}
+					}
+				}
+			} else {
+				var part struct {
+					Choices []struct {
+						Delta struct {
+							Content string `json:"content"`
+						} `json:"delta"`
+					} `json:"choices"`
+				}
+				if json.Unmarshal(data, &part) != nil {
+					eligible = false
+				}
+				for _, c := range part.Choices {
+					reply.WriteString(c.Delta.Content)
+				}
+				if reply.Len() > 168 || reply.Len() > 0 && !voicelang.ShortReply(reply.String()) {
+					eligible = false
+				}
+			}
+		}
+		if len(line) > 0 {
+			if _, e := w.Write(line); e != nil {
+				return
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		if err != nil && err != bufio.ErrBufferFull {
 			return
 		}
 	}

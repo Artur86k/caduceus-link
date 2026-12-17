@@ -144,6 +144,9 @@ data class QuestionItem(
     val generation: Long?,
     val question: String,
     val choices: List<String> = emptyList(),
+    val multi: Boolean = false,
+    val selected: Set<Int> = emptySet(),
+    val sending: Boolean = false,
     val answered: Boolean = false,
 ) : Item
 
@@ -302,6 +305,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var pairError by mutableStateOf<String?>(null)
 
     val items = mutableStateListOf<Item>()
+    val pendingQuestion: QuestionItem?
+        get() = items.firstOrNull { it is QuestionItem && !it.answered } as? QuestionItem
     var sessionId by mutableStateOf<String?>(null)
         private set
     var title by mutableStateOf("")
@@ -400,7 +405,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     // ---- hands-free conversation ----
 
     /** What the conversation is doing right now. */
-    enum class Talk { Listening, Hearing, Thinking, Speaking }
+    enum class Talk { Listening, Hearing, Thinking, Speaking, Choosing }
 
     var talkOn by mutableStateOf(false)
         private set
@@ -504,6 +509,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putBoolean(own("voice_lock"), on).apply()
         applySpeechSettings()
     }
+    var realtimeAvailable by mutableStateOf(false)
+        private set
+    var realtime by mutableStateOf(prefs.getBoolean(own("realtime"), false))
+        private set
+    private var realtimeTalk = false
+
+    fun changeRealtime(on: Boolean) {
+        realtime = on
+        prefs.edit().putBoolean(own("realtime"), on).apply()
+        if (on) wakeModel()
+    }
+
     var fastRecognitionAvailable by mutableStateOf(false)
         private set
     var fastRecognition by mutableStateOf(prefs.getBoolean(own("fast_stt"), false))
@@ -523,7 +540,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         applySpeechSettings()
     }
 
-    private fun applySpeechSettings() = Link.speakMode(speakOnPhone, onlineVoice, speakers, synthesisMode, voiceLock)
+    private fun applySpeechSettings() =
+        if (realtimeTalk) Link.speakMode(false, false, speakers, "realtime", true)
+        else Link.speakMode(speakOnPhone, onlineVoice, speakers, synthesisMode, voiceLock)
 
     fun selectSpeaker(lang: String, id: String) {
         if (id.isNotEmpty() && id !in pcSpeakers[lang].orEmpty()) return
@@ -1842,7 +1861,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             runCatching { Link.forget() }
             // What the app kept for that PC goes with it. Chats with the model alone are kept: they live on the phone.
             val e = prefs.edit()
-            for (name in listOf("models_main", "models_clean", "model_pick_main", "model_pick_clean", "temp_chats", "local_speakers", "voice_lock", "synthesis_mode", "fast_stt", "stt_language")) e.remove(own(name, gone))
+            for (name in listOf("models_main", "models_clean", "model_pick_main", "model_pick_clean", "temp_chats", "local_speakers", "voice_lock", "synthesis_mode", "fast_stt", "realtime", "stt_language")) e.remove(own(name, gone))
             e.apply()
             if (gone.isNotEmpty()) runCatching { File(ctx.filesDir, "media-$gone").deleteRecursively() }
             Pcs.save(ctx, rest)
@@ -1871,6 +1890,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         synthesisModes = false
         voiceLock = prefs.getBoolean(own("voice_lock"), false)
         fastRecognitionAvailable = false
+        realtimeAvailable = false
+        realtime = prefs.getBoolean(own("realtime"), false)
         fastRecognition = prefs.getBoolean(own("fast_stt"), false)
         speechLanguage = prefs.getString(own("stt_language"), "").orEmpty()
         modelLists = mapOf(false to storedModels(own("models_main")), true to storedModels(own("models_clean")))
@@ -2426,17 +2447,20 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         dropSuggestions() // the model is wanted for the message itself now
         stopAsked = false
 
-        // Hermes asked a question: the next thing typed is the answer to it.
-        val open = items.lastOrNull { it is QuestionItem && !it.answered } as QuestionItem?
+        val open = pendingQuestion
         if (open != null && images.isEmpty() && files.isEmpty()) {
-            answerQuestion(open, text)
+            if (voice) spokenChoice(open, text) else answerQuestion(open, text)
             return
         }
 
         pendingImages.clear()
         pendingFiles.clear() // the copies are deleted once they are sent
         stopSpeaking()
-        val note = if (voice) interruptionNote() else null
+        val interrupted = if (voice) interruptionNote() else null
+        val note = if (voice && realtimeTalk) {
+            (interrupted?.removeSuffix("]") ?: VOICE_NOTE) +
+                " Speak in the user's language. For simple questions give just the requested fact. Otherwise use one or two short sentences without formatting unless asked for more detail.]"
+        } else interrupted
         forgetUnheard()
         spokenSource.setLength(0)
         if (Diag.on) Diag.log("sent to Hermes: " + (note?.let { "$it " } ?: "") + text)
@@ -2602,14 +2626,132 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun answerQuestion(item: QuestionItem, text: String) {
+    fun pickChoice(item: QuestionItem, index: Int) {
+        val q = pendingQuestion ?: return
+        if (q.key != item.key || q.sending || index !in q.choices.indices) return
+        if (!q.multi) {
+            answerQuestion(q, q.choices[index])
+            return
+        }
+        val next = if (index in q.selected) q.selected - index else q.selected + index
+        replace(q, q.copy(selected = next))
+    }
+
+    fun confirmChoices(item: QuestionItem) {
+        val q = pendingQuestion ?: return
+        if (q.key != item.key || !q.multi || q.sending || q.selected.isEmpty()) return
+        val labels = q.choices.filterIndexed { i, _ -> i in q.selected }
+        answerQuestion(q, JSONArray(labels).toString(), labels.joinToString(", ") { ChoiceSpeech.label(it) })
+    }
+
+    private fun answerQuestion(item: QuestionItem, text: String, display: String = text) {
         val sid = sessionId ?: return
-        replace(item, item.copy(answered = true))
-        items += UserItem(key(), text)
+        if (item != pendingQuestion || item.sending || text.isBlank()) return
+        val epoch = chatEpoch
+        replace(item, item.copy(sending = true))
+        if (talkOn) {
+            stopQuestionSpeech()
+            talkPhase = Talk.Thinking
+        }
+        val p = JSONObject().put("session_id", sid).put("prompt_id", item.promptId).put("answer", text)
+        (item.generation ?: generation)?.let { p.put("execution_generation", it) }
         viewModelScope.launch {
-            val p = JSONObject().put("session_id", sid).put("prompt_id", item.promptId).put("answer", text)
-            (item.generation ?: generation)?.let { p.put("execution_generation", it) }
-            runCatching { hermes("clarify.respond", p, 60) }.onFailure { message = tr("Answer not delivered: %s", it.message) }
+            val result = runCatching { hermes("clarify.respond", p, 60) }
+            if (epoch != chatEpoch || sid != sessionId) return@launch
+            val index = items.indexOfFirst { it.key == item.key }
+            val current = items.getOrNull(index) as? QuestionItem ?: return@launch
+            if (result.isFailure) {
+                if (!current.answered) {
+                    replace(current, current.copy(sending = false))
+                    if (talkOn) talkPhase = Talk.Choosing
+                    message = tr("Answer not delivered: %s", result.exceptionOrNull()?.message)
+                }
+                return@launch
+            }
+            if (!current.answered) settleQuestion(current)
+            if (result.getOrNull()?.str("status") != "already_resolved") {
+                items.add(index + 1, UserItem(key(), display))
+            }
+        }
+    }
+
+    // Both the RPC and the settled event can arrive first. Resume the answer once.
+    private fun settleQuestion(q: QuestionItem) {
+        val active = pendingQuestion?.key == q.key
+        replace(q, q.copy(answered = true, sending = false))
+        if (!active || !talkOn) return
+        val next = pendingQuestion
+        if (next != null) {
+            readQuestion(next)
+            return
+        }
+        stopQuestionSpeech()
+        talkPhase = Talk.Thinking
+        filter = SpeechFilter()
+        streaming = true
+        streamHeard = false
+        applySpeechSettings()
+        Link.speakStart()
+    }
+
+    private fun stopQuestionSpeech() {
+        streaming = false
+        unheard = null
+        carry = ""
+        lastSpoken = ""
+        cutIn = false
+        deciding = false
+        talkHeard = ""
+        soundSince = 0L
+        spokenSource.setLength(0)
+        forgetUnheard()
+        Link.speakStop()
+        audio.stopPlaying()
+        Link.listenLoud(false)
+        audio.muted = false
+    }
+
+    private fun readQuestion(q: QuestionItem, feedback: String? = null) {
+        if (!talkOn || q.sending) return
+        stopQuestionSpeech()
+        talkPhase = Talk.Choosing
+        val text = feedback ?: buildString {
+            append(speakable(q.question))
+            if (lastOrNull() !in listOf('.', '!', '?', '。', '？', '！')) append('.')
+            q.choices.forEachIndexed { index, choice ->
+                append(" ").append(tr("Option %d, %s.", index + 1, speakable(ChoiceSpeech.label(choice))))
+            }
+            if (q.multi) append(" ").append(tr("Say your choices, then say confirm."))
+        }
+        applySpeechSettings()
+        Link.speakStart()
+        Link.speakText(text)
+        Link.speakDone()
+    }
+
+    private fun spokenChoice(q: QuestionItem, text: String) {
+        if (q.sending || text.isBlank()) return
+        if (q.choices.isEmpty()) {
+            answerQuestion(q, text)
+            return
+        }
+        val retry = tr("Say the option number or name, or say repeat.")
+        when (val parsed = ChoiceSpeech.parse(text, q.choices, q.multi)) {
+            ChoiceSpeech.Repeat -> readQuestion(q)
+            ChoiceSpeech.Unknown -> readQuestion(q, retry)
+            ChoiceSpeech.Confirm -> if (q.selected.isEmpty()) readQuestion(q, retry) else confirmChoices(q)
+            is ChoiceSpeech.Pick -> {
+                if (!q.multi) {
+                    pickChoice(q, parsed.indices.single())
+                    return
+                }
+                val next = q.copy(selected = q.selected + parsed.indices)
+                replace(q, next)
+                if (parsed.confirm) confirmChoices(next) else {
+                    val labels = next.selected.sorted().joinToString(", ") { speakable(ChoiceSpeech.label(q.choices[it])) }
+                    readQuestion(next, tr("Selected %s. Say confirm or add another choice.", labels))
+                }
+            }
         }
     }
 
@@ -2707,12 +2849,17 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             "clarify.request" -> {
+                if (items.any { it is QuestionItem && it.promptId == p.str("prompt_id") }) return
                 sealStream()
-                items += QuestionItem(
+                val choices = strings(p.optJSONArray("choices"))
+                val question = QuestionItem(
                     key(), p.str("prompt_id"), if (p.isNull("execution_generation")) null else p.optLong("execution_generation"),
                     firstText(p, "question").ifEmpty { tr("Hermes has a question.") },
-                    choices = strings(p.optJSONArray("choices")),
+                    choices = choices,
+                    multi = choices.isNotEmpty() && p.optBoolean("multi_select"),
                 )
+                items += question
+                if (pendingQuestion == question) readQuestion(question)
             }
             // The request was answered somewhere else, for example from the notification.
             "approval.settled" -> {
@@ -2721,7 +2868,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             }
             "clarify.settled" -> {
                 val i = items.indexOfLast { it is QuestionItem && it.promptId == p.str("prompt_id") && !it.answered }
-                if (i >= 0) items[i] = (items[i] as QuestionItem).copy(answered = true)
+                if (i >= 0) settleQuestion(items[i] as QuestionItem)
             }
             "error" -> items += NoticeItem(key(), p.str("message", "Something went wrong on the PC."))
             "session.info" -> if (warmedSession == null || warmedSession != sessionId) adoptTitle(p.str("title")) // not the name made from the throwaway message
@@ -2747,6 +2894,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun complete(p: JSONObject) {
+        if (pendingQuestion != null) {
+            if (talkOn) {
+                stopQuestionSpeech()
+                talkPhase = Talk.Listening
+            }
+            for (k in items.indices) (items[k] as? QuestionItem)?.takeIf { !it.answered }?.let {
+                items[k] = it.copy(answered = true, sending = false)
+            }
+        }
         val text = p.str("text")
         var i = streamingIndex()
         val now = System.currentTimeMillis()
@@ -3254,8 +3410,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         // The app's own echo canceller stays off: measured on a real phone, the loudspeaker changes
         // the sound too much for it, while the phone's own echo removal works well.
         val o = JSONObject().put("echo_off", true).put("echo_free", echoFree)
-        if (fastRecognition) {
+        if (fastRecognition || realtimeTalk) {
             o.put("fast_stt", true).put("language", speechLanguage)
+            if (realtimeTalk) o.put("realtime", true)
             if (turnGap == 800) o.put("phrase_gap_ms", 340)
         }
         tuning()?.let { t -> t.keys().forEach { o.put(it, t.get(it)) } }
@@ -3281,6 +3438,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             return
         }
         talkOn = true
+        realtimeTalk = realtime && !speakOnPhone
         if (recording) items += NoticeItem(key(), tr("This conversation is being recorded for diagnosis. You can switch that off in the settings."))
         // What the phone's own voice plays cannot be measured the way Hermes's voice is, so with it
         // the microphone stays open only on a phone that was found clean before.
@@ -3296,7 +3454,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             thinkingBeforeTalk = thinking
             changeThinking("none", remember = false)
         }
-        warmUp()
+        pendingQuestion?.let { readQuestion(it) } ?: warmUp()
     }
 
     /** Chooses the microphone for the sound path the conversation has now. */
@@ -3346,6 +3504,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         deciding = false
         Link.listenStop()
         Link.speakStop()
+        if (realtimeTalk) {
+            realtimeTalk = false
+            applySpeechSettings()
+        }
         audio.stopListening()
         audio.stopPlaying()
         stopTalkClips()
@@ -3363,6 +3525,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** The user spoke while Hermes was answering. */
     /** The user tapped the conversation panel: Hermes stops talking, or stops working on the answer. */
     fun tapInterrupt() {
+        if (talkOn && pendingQuestion != null) {
+            if (pendingQuestion?.sending == false) {
+                stopQuestionSpeech()
+                talkPhase = Talk.Choosing
+            }
+            return
+        }
         if (!talkOn || (talkPhase != Talk.Speaking && talkPhase != Talk.Thinking)) return
         rememberUnheard()
         deciding = false
@@ -3475,7 +3644,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     if (talkOn) {
                         talkPhase = Talk.Speaking
                         Link.listenLoud(true)
-                        talkByVoice = voiceInterrupt && (echoFree || audio.headset())
+                        // Never let the phone select one of the options it is reading aloud.
+                        talkByVoice = pendingQuestion == null && voiceInterrupt && (echoFree || audio.headset())
                         audio.muted = !talkByVoice && !recordingForTuning
                     }
                     audio.play(e.optInt("rate", 24000), conversation = talkOn) {
@@ -3486,7 +3656,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                             } else {
                                 Link.listenLoud(false, keep = echoFree) // with echo removed, words spoken right at the end count
                                 audio.muted = false
-                                if (talkOn && talkPhase == Talk.Speaking) talkPhase = Talk.Listening
+                                if (talkOn && talkPhase == Talk.Speaking) talkPhase = if (pendingQuestion != null) Talk.Choosing else Talk.Listening
                             }
                         }
                     }
@@ -3573,7 +3743,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 "faint" -> vlog("a sound too quiet to be the speaker, not looked up: level " + e.optInt("level") + ", the speaker's usual " + e.optInt("usual"))
+                "preview" -> if (realtimeTalk && talkPhase == Talk.Hearing && !deciding) {
+                    talkHeard = listOf(carry, e.str("text")).filter { it.isNotBlank() }.joinToString(" ")
+                }
                 "partial" -> {
+                    if (pendingQuestion != null) {
+                        talkHeard = e.str("text")
+                        return
+                    }
                     if (Diag.on) Diag.log("hearing so far: " + e.str("text"))
                     if (deciding || (noisyPlace && talkPhase == Talk.Speaking && (audio.isPlaying || talkClip != null))) {
                         if (isEcho(e.str("text"))) return
@@ -3601,7 +3778,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 } else if (talkPhase == Talk.Hearing) {
                     soundSince = 0L
                     cutIn = false
-                    talkPhase = Talk.Listening
+                    talkPhase = if (pendingQuestion != null) Talk.Choosing else Talk.Listening
                 } else {
                     soundSince = 0L
                 }
@@ -3611,6 +3788,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     // counts is when the words were said.
                     val saidAt = if (soundSince > 0L) soundSince else System.currentTimeMillis()
                     soundSince = 0L
+                    // This is an answer to a live question, never a continuation
+                    // of the request that opened it. Do not cancel that request.
+                    pendingQuestion?.let { q ->
+                        spokenChoice(q, e.str("text"))
+                        return
+                    }
                     if (isEcho(e.str("text"))) {
                         vlog("dropped as the app's own echo")
                         if (deciding) {
@@ -3771,6 +3954,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             pcVoice = if (info == null) legacy else info.optBoolean("on") to codes
             synthesisModes = info?.optBoolean("synthesis_modes") == true
             fastRecognitionAvailable = info?.optBoolean("fast_stt") == true
+            realtimeAvailable = info?.optBoolean("realtime") == true
             pcSpeakers = codes.associateWith { code ->
                 val names = info?.optJSONObject("profiles")?.optJSONArray(code)
                 List(names?.length() ?: 0) { names!!.getString(it) }

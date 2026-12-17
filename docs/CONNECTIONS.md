@@ -4,7 +4,7 @@ This page describes, request by request, how Caduceus Link Desktop talks to Herm
 
 The link between the phone and the PC is not covered here; it is in [ARCHITECTURE.md](../ARCHITECTURE.md). The step-by-step setup is in [DESKTOP.md](DESKTOP.md) and [SETUP.md](SETUP.md).
 
-This guide covers the Hermes Agent 1.0 connections used by Caduceus Link 0.1.18.
+This guide covers the Hermes Agent 1.0 connections used by Caduceus Link 0.1.19.
 
 ## The three connections
 

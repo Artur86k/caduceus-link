@@ -4,7 +4,7 @@ Caduceus Link connects an Android phone to Hermes on a PC. The phone and PC encr
 
 This document describes every layer, from the language model on the PC to the app on the phone, and how they fit together. It is written for people who want to run, review or change the software.
 
-Version 0.1.18 supports both an independent relay and a relay hosted inside Desktop. The server diagrams below show the first arrangement. With the embedded relay, Desktop connects to the listener over loopback while phones use the advertised address. See [relay options](docs/RELAY.md).
+Version 0.1.19 supports both an independent relay and a relay hosted inside Desktop. The server diagrams below show the first arrangement. With the embedded relay, Desktop connects to the listener over loopback while phones use the advertised address. See [relay options](docs/RELAY.md).
 
 ---
 

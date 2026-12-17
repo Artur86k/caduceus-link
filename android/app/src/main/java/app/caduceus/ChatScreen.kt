@@ -19,6 +19,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -61,6 +63,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -738,6 +741,7 @@ private fun PcDots(at: Int, count: Int) {
 
 @Composable
 private fun Footer(model: AppModel) {
+    if (model.pendingQuestion != null) return
     val last = model.items.lastOrNull()
     val quiet = model.busy && !((last as? AssistantItem)?.streaming == true) && !(last is ToolItem && !last.done) &&
         !(last is ApprovalItem && last.answer == null) && !(last is QuestionItem && !last.answered)
@@ -1179,11 +1183,38 @@ private fun QuestionCard(item: QuestionItem, model: AppModel) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(tr("Hermes asks"), style = MaterialTheme.typography.titleSmall)
             Text(item.question, style = MaterialTheme.typography.bodyLarge)
-            if (!item.answered) {
-                for (choice in item.choices) {
-                    OutlinedButton(onClick = { model.answerQuestion(item, choice) }, modifier = Modifier.fillMaxWidth()) { Text(choice) }
+            if (!item.answered && item.key == model.pendingQuestion?.key) {
+                item.choices.forEachIndexed { index, choice ->
+                    val label = "${index + 1}. $choice"
+                    if (item.multi) {
+                        val checked = index in item.selected
+                        Row(
+                            modifier = Modifier.fillMaxWidth().toggleable(
+                                value = checked, enabled = !item.sending, role = Role.Checkbox,
+                                onValueChange = { model.pickChoice(item, index) },
+                            ).padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Checkbox(checked, onCheckedChange = null, enabled = !item.sending)
+                            Text(label, modifier = Modifier.weight(1f))
+                        }
+                    } else {
+                        OutlinedButton(onClick = { model.pickChoice(item, index) }, enabled = !item.sending,
+                            modifier = Modifier.fillMaxWidth()) { Text(label) }
+                    }
                 }
-                Text(if (item.choices.isEmpty()) tr("Type your answer below.") else tr("Or type another answer below."), style = MaterialTheme.typography.labelMedium)
+                if (item.multi) {
+                    Button(onClick = { model.confirmChoices(item) }, modifier = Modifier.fillMaxWidth(),
+                        enabled = !item.sending && item.selected.isNotEmpty()) { Text(tr("Confirm")) }
+                }
+                Text(when {
+                    item.sending -> tr("Sending answer…")
+                    item.choices.isEmpty() -> tr("Type your answer below.")
+                    model.talkOn && item.multi -> tr("Say your choices, then say confirm.")
+                    model.talkOn -> tr("Say the option number or name, or say repeat.")
+                    else -> tr("Or type another answer below.")
+                }, style = MaterialTheme.typography.labelMedium)
             }
         }
     }
@@ -1203,11 +1234,12 @@ private fun TalkPanel(model: AppModel) {
         tr("The model is loading on the PC: %s", span(loadingFor)) to scheme.outline
     } else when (model.talkPhase) {
         AppModel.Talk.Listening -> tr("Listening. Just talk.") to scheme.primary
+        AppModel.Talk.Choosing -> (if (model.pendingQuestion?.choices.isNullOrEmpty()) tr("Waiting for your answer") else tr("Waiting for your choice")) to scheme.primary
         AppModel.Talk.Hearing -> tr("Hearing you") to scheme.primary
         AppModel.Talk.Thinking -> tr("Hermes is thinking. Tap here to cancel.") to scheme.outline
         AppModel.Talk.Speaking -> (if (model.talkByVoice) tr("Hermes is speaking. Talk or tap here to interrupt.") else tr("Hermes is speaking. Tap here to interrupt.")) to Color(0xFF2E9E5B)
     }
-    val live = model.talkPhase == AppModel.Talk.Listening || model.talkPhase == AppModel.Talk.Hearing
+    val live = model.talkPhase == AppModel.Talk.Listening || model.talkPhase == AppModel.Talk.Hearing || model.talkPhase == AppModel.Talk.Choosing
     val dot by androidx.compose.animation.core.animateDpAsState(if (live) 10.dp + 18.dp * model.talkLevel.coerceIn(0f, 1f) else 12.dp, label = "level")
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -1307,7 +1339,7 @@ private fun InputBar(model: AppModel, online: Boolean, onSent: () -> Unit) {
     fun granted(permission: String) = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
     val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
-    val question = model.items.any { it is QuestionItem && !it.answered }
+    val question = model.pendingQuestion != null
 
     Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (model.pendingImages.isNotEmpty()) {
@@ -1474,7 +1506,7 @@ private fun InputBar(model: AppModel, online: Boolean, onSent: () -> Unit) {
                         model.endTalk()
                     }
                     model.busy && !question -> FloatButton(painterResource(R.drawable.ic_stop), tr("Stop the answer")) { model.stop() }
-                    hasContent -> FloatButton(rememberVectorPainter(Icons.AutoMirrored.Filled.Send), tr("Send"), filled = true, enabled = online) {
+                    hasContent -> FloatButton(rememberVectorPainter(Icons.AutoMirrored.Filled.Send), tr("Send"), filled = true, enabled = online && model.pendingQuestion?.sending != true) {
                         if (android.os.Build.VERSION.SDK_INT >= 33 && model.shouldAskForNotifications()) {
                             notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }

@@ -816,6 +816,11 @@ private fun settingsOf(model: AppModel, link: LinkState, onUnpair: () -> Unit): 
     ) { if (it != model.speakReplies) model.toggleSpeakReplies() },
     Setting(Section.Voice, listOf("Voice of the PC", "Voice generation", "Fast", "Balanced", "Quality")) { PcVoice(model) },
     switch(
+        Section.Voice, "Real-time conversation",
+        "Use local speech recognition, a fixed PC voice and brief replies. Choose Short for adaptive pauses. The chat model stays the same. Applies next conversation.",
+        { model.realtime }, { !model.speakOnPhone && (model.realtimeAvailable || model.realtime) },
+    ) { model.changeRealtime(it) },
+    switch(
         Section.Voice, "Voice Lock",
         "Keep the same PC voice throughout each reply. If it fails, stop reading instead of switching voices.",
         { model.voiceLock }, { !model.speakOnPhone && (model.synthesisModes || model.voiceLock) },
@@ -1194,5 +1199,5 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
 }
 
 object BuildInfo {
-    const val VERSION = "0.1.18"
+    const val VERSION = "0.1.19"
 }

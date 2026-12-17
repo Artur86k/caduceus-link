@@ -4,11 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strings"
+
+	"caduceus/internal/voicelang"
 )
 
 // A chat with the language model alone, without Hermes around it.
@@ -39,6 +42,7 @@ func (c *Core) RawChat(session, run, effort, model string, messages json.RawMess
 		old()
 	}
 	c.raw[session] = cancel
+	sp := c.speech
 	c.mu.Unlock()
 
 	event := func(kind string, payload map[string]any) {
@@ -49,7 +53,7 @@ func (c *Core) RawChat(session, run, effort, model string, messages json.RawMess
 	go func() {
 		defer cancel()
 		event("message.start", map[string]any{})
-		text, tokens, err := c.rawStream(ctx, effort, model, messages, func(kind, piece string) { event(kind, map[string]any{"text": piece}) })
+		text, tokens, err := c.rawStream(ctx, sp, effort, model, messages, func(kind, piece string) { event(kind, map[string]any{"text": piece}) })
 		stopped := ctx.Err() != nil
 		payload := map[string]any{"text": text, "interrupted": stopped}
 		if tokens > 0 {
@@ -76,8 +80,13 @@ func (c *Core) RawStop(session string) {
 // rawStream does one request and calls piece for every bit of the answer as it arrives:
 // "message.delta" for the answer itself, "reasoning.delta" for the model's thinking.
 // It returns the answer and the number of tokens the model server says it wrote, 0 when it does not say.
-func (c *Core) rawStream(ctx context.Context, effort, model string, messages json.RawMessage, piece func(kind, text string)) (string, int, error) {
+func (c *Core) rawStream(ctx context.Context, sp *speech, effort, model string, messages json.RawMessage, piece func(kind, text string)) (string, int, error) {
 	ask := map[string]any{"messages": messages}
+	tag := ""
+	if sp != nil && sp.mode == "realtime" && len(sp.locked) > 0 {
+		tag = rand.Text()[:26]
+		ask["inline_voice"] = voicelang.InlineVoice{Tag: tag, Voices: sp.locked}
+	}
 	if model != "" {
 		ask["model"] = model
 	}
@@ -112,6 +121,18 @@ func (c *Core) rawStream(ctx context.Context, effort, model string, messages jso
 	rd := bufio.NewReaderSize(resp.Body, 1<<16)
 	for {
 		line, err := rd.ReadString('\n')
+		if tag != "" && len(line) < 180<<10 && strings.HasPrefix(line, ":"+tag+" ") {
+			var a voicelang.InlineAudio
+			if json.Unmarshal([]byte(line[len(tag)+2:]), &a) == nil && a.Text == strings.TrimSpace(full.String()) &&
+				voicelang.ShortReply(a.Text) && a.Voice != "" && a.Voice == sp.locked[voicelang.Narrator(a.Text)] &&
+				len(a.MP3) >= 200 && a.MP3[0] == 0xff && a.MP3[1]&0xe0 == 0xe0 {
+				sp.mu.Lock()
+				if !sp.stopped && sp.next == 0 {
+					sp.inline = &a
+				}
+				sp.mu.Unlock()
+			}
+		}
 		if data, ok := strings.CutPrefix(strings.TrimSpace(line), "data:"); ok {
 			data = strings.TrimSpace(data)
 			if data == "[DONE]" {

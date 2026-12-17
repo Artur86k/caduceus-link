@@ -201,17 +201,81 @@ def cached_recognizer():
 
 
 recognizer = None
+recognizer_device = ""
 fast_stt = cached_recognizer()
 
 
+def free_vram():
+    # Under Windows WDDM the CUDA allocator can report shared RAM as available.
+    # Check physical memory on the device used by CTranslate2 instead.
+    try:
+        if os.name != "nt":
+            return torch.cuda.mem_get_info(0)[0] // (1024 * 1024)
+        import ctypes
+        nvml = ctypes.WinDLL(str(Path(os.environ["SystemRoot"]) / "System32" / "nvml.dll"))
+        if nvml.nvmlInit_v2():
+            return 0
+        try:
+            handle = ctypes.c_void_p()
+            memory = (ctypes.c_ulonglong * 3)()
+            if not nvml.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(handle)):
+                if not nvml.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(memory)):
+                    return memory[1] // (1024 * 1024)
+        finally:
+            nvml.nvmlShutdown()
+    except Exception:
+        pass
+    return 0
+
+
+def load_recognizer(device):
+    global recognizer, recognizer_device
+    from faster_whisper import WhisperModel
+    recognizer, recognizer_device = None, ""
+    if device == "cuda" and os.name == "nt":
+        # PyTorch may provide CUDA 13 while CTranslate2 still needs cuBLAS 12.
+        import ctypes
+        import importlib.util
+        try:
+            spec = importlib.util.find_spec("nvidia.cublas")
+        except ModuleNotFoundError:
+            spec = None
+        for root in (spec.submodule_search_locations or []) if spec else []:
+            for name in ("cublasLt64_12.dll", "cublas64_12.dll"):
+                lib = Path(root) / "bin" / name
+                if lib.is_file():
+                    ctypes.WinDLL(str(lib))
+    compute = "int8_float16" if device == "cuda" else "int8"
+    recognizer = WhisperModel("base", device=device, compute_type=compute,
+                              cpu_threads=5, local_files_only=True)
+    recognizer_device = device
+    if device == "cuda":
+        # Resolve runtime libraries and run the first encoder pass before speech arrives.
+        segments, _ = recognizer.transcribe(numpy.zeros(16000, dtype=numpy.float32), beam_size=1,
+                                            temperature=0, condition_on_previous_text=False)
+        list(segments)
+
+
 def recognize(ask):
-    global recognizer
     if not fast_stt:
         raise ValueError("Offline recognition is unavailable")
-    if recognizer is None:
-        from faster_whisper import WhisperModel
-        recognizer = WhisperModel("base", device="cpu", compute_type="int8",
-                                  cpu_threads=5, local_files_only=True)
+    device = "cpu"
+    if ask.get("realtime") and (recognizer_device == "cuda" or not ask["pcm"]):
+        # Hysteresis leaves room for synthesis and avoids repeatedly retrying a failed GPU.
+        if free_vram() >= (750 if recognizer_device == "cuda" else 1250):
+            device = "cuda"
+    try:
+        if device != recognizer_device:
+            load_recognizer(device)
+        return decode(ask)
+    except (RuntimeError, ValueError, OSError):
+        if device != "cuda":
+            raise
+    load_recognizer("cpu")
+    return decode(ask)
+
+
+def decode(ask):
     if not ask["pcm"]:
         return ""  # pre-load only
     raw = base64.b64decode(ask["pcm"], validate=True)
@@ -229,7 +293,8 @@ for line in sys.stdin.buffer:
         continue
     try:
         if "pcm" in ask:
-            answer({"id": ask.get("id"), "ok": True, "transcript": recognize(ask)})
+            answer({"id": ask.get("id"), "ok": True, "transcript": recognize(ask),
+                    "device": recognizer_device})
             continue
         if "load" in ask:
             if omni is None:
@@ -241,7 +306,7 @@ for line in sys.stdin.buffer:
                         speaker(name)
             answer({"id": ask.get("id"), "ok": True, "rate": 0, "bytes": 0})
             continue
-        steps = {"fast": 8, "balanced": 12}.get(ask.get("mode"), 16)
+        steps = {"realtime": 8, "fast": 8, "balanced": 12}.get(ask.get("mode"), 16)
         if "parts" in ask:
             sound, rate = speak_parts(ask["parts"], steps)
         else:

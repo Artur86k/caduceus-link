@@ -2,7 +2,7 @@
 
 This page installs and configures Caduceus Link Desktop the way it runs on the author's home PC. The [README](../README.md) and the [whole-chain guide](SETUP.md) explain every choice; this page makes the choices for you and gives the exact values. Follow it from top to bottom and you get the same setup.
 
-This guide covers version 0.1.18 on Windows 10 or 11. The last table lists Linux paths. The optional OmniVoice loader is for Windows.
+This guide covers version 0.1.19 on Windows 10 or 11. The last table lists Linux paths. The optional OmniVoice loader is for Windows.
 
 ## The setup at a glance
 
@@ -164,9 +164,34 @@ On Android, open **Settings → Voice → Voice of the PC** and tap a language. 
 
 To add a profile, put a mono 24 kHz WAV file and its exact UTF-8 transcript in `C:\OmniVoice\omni-voices` or the corresponding folder under your chosen root. Use a clear 3–10 second clip you have permission to use. For example, name the files `en_US-River-OmniVoice.wav` and `en_US-River-OmniVoice.txt`. Use a name of up to 32 letters (A–Z, a–z), digits or underscores. The available locale prefixes are `en_US`, `de_DE`, `es_ES`, `fr_FR`, `ru_RU`, `uk_UA` and `zh_CN`. Open Preferences to select the new entry.
 
+### Local speech recognition on Windows
+
+The Windows ZIP includes `Setup-Voice-Recognition.bat` and `voice_setup.py`. These add multilingual Whisper Base to an **existing OmniVoice installation**. Complete [OmniVoice on Windows](#omnivoice-on-windows) first, including the NVIDIA runtime, model and at least one speaker profile. The batch file uses the Python environment in that folder. It leaves the global Python installation and Hermes settings alone.
+
+1. Extract the entire ZIP. Quit Desktop from its tray menu and double-click **Setup-Voice-Recognition.bat**. Run it as the Windows user who runs Desktop.
+2. The tool looks for `CADUCEUS_OMNIVOICE`, a runtime beside the batch file, then `C:\OmniVoice`. If prompted, enter the trusted folder containing `.venv-omni-gpu`, `omni_cuda.py`, `omni-model` and `omni-voices`.
+3. Type **Y** when prompted to install missing Python packages and download [Whisper Base](https://huggingface.co/Systran/faster-whisper-base). Downloads need internet access. The tool checks the cached model on the CPU using generated silence. It does not record your microphone or test the GPU.
+4. After the test passes, choose **Y** to start Desktop. Turn on **Preferences → Make the voice on this PC** and wait for the worker to load.
+5. In Android **Settings → Voice**, turn off **Speak with the phone's own voice**. Choose **Fast local recognition** for CPU transcription or **Real-time conversation** for adaptive pauses and GPU recognition when available. Start a conversation, grant microphone access and ask a short question. Check that the transcript appears in the chat.
+
+For later launches, open PowerShell in the extracted ZIP folder. Replace the sample path with your runtime folder. The first command checks recognition offline without starting Desktop. The second runs the same check and starts Desktop with that folder.
+
+```powershell
+.\Setup-Voice-Recognition.bat --check "C:\OmniVoice"
+.\Setup-Voice-Recognition.bat --start "C:\OmniVoice"
+```
+
+The launcher sets the runtime folder for that process only. If Windows starts Desktop automatically without OmniVoice, quit it first and use `--start`. If the voice switches are missing, check that both apps are updated, the local voice is enabled and **Listen** works. Rerun the batch file with `--setup` to install missing files. If Python reports that pip is missing, run `& 'C:\OmniVoice\.venv-omni-gpu\Scripts\python.exe' -m ensurepip` in PowerShell, adjusting the path as needed.
+
+### Answering a Hermes question
+
+When **Hermes asks** appears, tap a numbered option or type a custom answer. For a question with checkboxes, select all the options you want and tap **Confirm**. Tap a checked option again to remove it.
+
+In a hands-free conversation, the phone reads the question and its options. Wait for the readout to finish or tap to skip it. Say “option two” or the option’s name. Say “repeat” to hear the question again. For multiple choices, say “one and three”, then “confirm”. If Hermes asks an open question, speak your answer normally. Requests to approve actions still require manual input.
+
 #### Voice Lock and faster conversations
 
-These settings require the updated Desktop and Android builds. They are separate from the public 0.1.18 release.
+Update both Desktop and Android to 0.1.19 or later to use these settings.
 
 **Voice Lock** is optional. In Android **Settings → Voice**, choose a speaker for each language and turn on **Voice Lock**. The app saves the switch for this paired PC. With PC voices active, it uses the opening language to choose one speaker for the entire reply. The next reply can use a different language. **Read aloud** uses the full text to choose a single speaker. A missing speaker stops playback and leaves the text on screen. Android and online voices will not take over.
 
@@ -180,6 +205,16 @@ If OmniVoice generates silence, Desktop retries the same speaker at full quality
 Fast recognition requires an active OmniVoice worker with `faster-whisper` installed in its Python environment and `Systran/faster-whisper-base` already in its local Hugging Face cache. The worker loads the model on first use without downloading anything. If it becomes unavailable, the conversation stops with a message. The app does not switch recognition services on its own.
 
 With fast recognition enabled, the phone sends completed microphone phrases as 16 kHz mono IMA ADPCM over the encrypted link. Desktop returns 24 kHz mono MP3 at 48 kbps when an encoder is available. Voice generation and recognition settings are saved separately for each paired PC.
+
+#### Real-time conversation
+
+1. Start Desktop with OmniVoice and wait for the voice worker to finish loading. On Android, open **Settings → Voice**, use PC voices, pick your speakers, and turn on **Real-time conversation** for this PC.
+2. In **Settings → Hands-free conversation**, choose **Short** for adaptive pauses. The app can finish a clear turn after 460 ms of silence and waits up to 800 ms in noisier rooms or after hesitation. Normal and Long retain their usual timing.
+3. For an entirely local conversation, long-press **New chat**, select **Temporary chat, model only** and start a conversation. Real-time mode leaves the chat model unchanged, so an ordinary cloud chat still sends the transcript to that model.
+
+During hands-free use, real-time mode temporarily selects Fast synthesis, locks the narrator for each reply, and requests brief spoken answers unless you ask for detail. Local Whisper uses the GPU when supported and switches to the CPU when memory is tight. The phone can send up to three partial recordings per long phrase for live captions on fast links. Only the completed transcript is submitted to the chat. The PC can return a short Model only answer together with its MP3. Longer answers stream in phrases.
+
+End the conversation to restore your usual speech settings. Turn off **Real-time conversation** to disable these overrides for future conversations. On phones where **Interrupt by speaking** makes the microphone too quiet, use tap to interrupt.
 
 ### Piper
 

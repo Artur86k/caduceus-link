@@ -22,7 +22,7 @@ import (
 )
 
 // Version of the link code inside the app.
-const Version = "0.1.18"
+const Version = "0.1.19"
 
 // maxQueued bounds the events waiting for the app. If the app stops reading, the oldest are dropped.
 const maxQueued = 50000
@@ -147,6 +147,7 @@ type request struct {
 	Keep      bool            `json:"keep"`
 	EchoOff   bool            `json:"echo_off"`
 	FastSTT   bool            `json:"fast_stt"`
+	Realtime  bool            `json:"realtime"`
 	Language  string          `json:"language"`
 	EchoFree  bool            `json:"echo_free"`
 	EchoDelay int             `json:"echo_delay_ms"`
@@ -422,7 +423,7 @@ func (b *Bridge) Handle(req []byte) []byte {
 		return ok(nil)
 	case "listen_start":
 		c.ListenStart(core.ListenOptions{PhraseGapMs: r.PhraseGap, TurnGapMs: r.TurnGap,
-			FastSTT: r.FastSTT, Language: r.Language,
+			FastSTT: r.FastSTT, Language: r.Language, Realtime: r.Realtime,
 			EchoFree: r.EchoFree, EchoOff: r.EchoOff, EchoDelayMs: r.EchoDelay, EchoTailMs: r.EchoTail, CaptureDir: r.Capture})
 		return ok(map[string]any{"rate": core.ListenRate, "echo_canceller": aec.Available && !r.EchoOff})
 	case "listen_stop":

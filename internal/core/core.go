@@ -583,6 +583,10 @@ func (e *HTTPError) Error() string {
 }
 
 func (c *Core) do(method, path string, body []byte, ctype string) (*http.Response, error) {
+	return c.doContext(context.Background(), method, path, body, ctype)
+}
+
+func (c *Core) doContext(ctx context.Context, method, path string, body []byte, ctype string) (*http.Response, error) {
 	if !strings.HasPrefix(path, "/") {
 		return nil, errors.New("path must start with /")
 	}
@@ -590,7 +594,7 @@ func (c *Core) do(method, path string, body []byte, ctype string) (*http.Respons
 	if body != nil {
 		rd = bytes.NewReader(body)
 	}
-	req, err := http.NewRequest(method, "http://"+Service+path, rd)
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+Service+path, rd)
 	if err != nil {
 		return nil, err
 	}
@@ -795,22 +799,34 @@ func (c *Core) Transcribe(file, mime string) (string, error) {
 // fastTranscript carries 16 kHz mono speech over the encrypted PC link.
 // An unavailable offline recognizer must never fall back to a cloud service.
 func (c *Core) fastTranscript(pcm []byte, language string) (string, error) {
+	result, err := c.recognizeLocal(context.Background(), pcm, language, false)
+	return result.Transcript, err
+}
+
+type recognition struct {
+	OK         bool   `json:"ok"`
+	Transcript string `json:"transcript"`
+	Device     string `json:"device"`
+}
+
+func (c *Core) recognizeLocal(ctx context.Context, pcm []byte, language string, realtime bool) (recognition, error) {
+	var result recognition
 	if len(pcm)%4 != 0 {
-		return "", errors.New("incomplete microphone frame")
+		return result, errors.New("incomplete microphone frame")
 	}
-	resp, err := c.do(http.MethodPost, "/caduceus/transcribe?language="+url.QueryEscape(language), voicepcm.Pack(pcm), voicepcm.MediaType)
+	path := "/caduceus/transcribe?language=" + url.QueryEscape(language)
+	if realtime {
+		path += "&realtime=1"
+	}
+	resp, err := c.doContext(ctx, http.MethodPost, path, voicepcm.Pack(pcm), voicepcm.MediaType)
 	if err != nil {
-		return "", err
+		return result, err
 	}
 	defer resp.Body.Close()
-	var result struct {
-		OK         bool   `json:"ok"`
-		Transcript string `json:"transcript"`
-	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 65536)).Decode(&result); err != nil || !result.OK {
-		return "", errors.New("offline recognizer unavailable")
+		return recognition{}, errors.New("offline recognizer unavailable")
 	}
-	return result.Transcript, nil
+	return result, nil
 }
 
 // TranscribeBytes is Transcribe for a recording that is already in memory.

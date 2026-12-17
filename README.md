@@ -2,7 +2,7 @@
 
 Chat with [Hermes Agent](https://github.com/NousResearch/hermes-agent) on your Windows or Linux PC from an Android phone. Send files, search a conversation, or talk hands-free with a local voice.
 
-**[Download Caduceus Link 0.1.18](https://github.com/Artur86k/caduceus-link/releases/latest)** · [Setup guide](docs/SETUP.md) · [Choose a relay](docs/RELAY.md)
+**[Download Caduceus Link 0.1.19](https://github.com/Artur86k/caduceus-link/releases/latest)** · [Setup guide](docs/SETUP.md) · [Choose a relay](docs/RELAY.md)
 
 The phone and PC encrypt their connection end to end. You control the relay that carries the traffic. It can run inside Desktop, so you can use a home connection or a private VPN without renting a server. Hermes can still send data to any external model, tool or speech service you configure.
 
@@ -12,7 +12,7 @@ The phone and PC encrypt their connection end to end. You control the relay that
 | **Caduceus Link Desktop** | the PC that runs Hermes | A small program in the system tray. It admits paired phones and passes their requests to Hermes |
 | **Caduceus Link Relay** | Inside Desktop or on a separate server | Connects the phone and PC and forwards encrypted traffic |
 
-**New in 0.1.18** · Open **⋮ → Find in chat** to jump to a message in the current conversation. Preview local voices by language on Android and Desktop. Check a relay address from your phone before saving it. Existing server setups continue to work.
+**New in 0.1.19** · Answer Hermes questions by voice or tap, select several options, and keep one narrator throughout a reply. Try **Real-time conversation** for shorter pauses. The Windows ZIP includes [a setup tool for local speech recognition](docs/DESKTOP.md#local-speech-recognition-on-windows).
 
 ---
 
@@ -171,7 +171,7 @@ Two switches in the app are off until you turn them on:
 | **Allow cloud models** | The model list shows local models only. If Hermes itself is set to a cloud model, the app asks before the first message and sends nothing until you agree |
 | **Allow a voice from the internet** | Answers are read by a voice made on the PC, or by the phone's own offline voice. No text is sent to a speech service |
 
-Speech recognition always runs on your PC, with the Whisper model set up in Hermes.
+By default, the phone uses the speech recognition service configured in Hermes. For hands-free conversations, **Fast local recognition** and **Real-time conversation** use Whisper Base on the paired PC. Your chat model and its access to the transcript stay the same.
 
 One limit lies in Hermes and not in the app: the model that reads pictures for Hermes's own tools is set once per Hermes profile, not per chat. A chat on a local model still sends a picture to a cloud service if that Hermes setting names one.
 
@@ -210,7 +210,9 @@ The clean and temporary kinds need a second Hermes profile named `clean`. You cr
 
 **You speak.** The phone cuts what the microphone hears into phrases. Each finished phrase goes to the PC and is recognised while you are still talking. When you stop for about a second, the phrases are joined into one message.
 
-**Voice Lock (source builds).** With OmniVoice on the PC, turn on **Settings → Voice → Voice Lock** on Android to keep one narrator for an entire reply. The app uses your speaker for the opening language, including when a sentence contains foreign words. If speech generation fails, reading stops and the text stays visible. See [voice settings and recovery](docs/DESKTOP.md#voice-lock-and-faster-conversations).
+**When Hermes asks a question**, tap a numbered choice or say its name or number. If you see checkboxes, select several choices and tap **Confirm**, or say “one and three” followed by “confirm”. Say “repeat” to hear the question again.
+
+**Voice Lock.** With OmniVoice on the PC, turn on **Settings → Voice → Voice Lock** on Android to keep one narrator for an entire reply. The app uses your speaker for the opening language, including when a sentence contains foreign words. If speech generation fails, reading stops and the text stays visible. See [voice settings and recovery](docs/DESKTOP.md#voice-lock-and-faster-conversations).
 
 **Automatic playback with Voice Lock off.** The app divides the answer into sentences as it arrives. The diagram shows how it chooses a voice for each piece.
 
@@ -513,7 +515,7 @@ flowchart TB
 - The programs for the PC are not code-signed, and there is no installer. The app is signed with the author's key from 0.1.7 on; it cannot be installed over 0.1.6 or older, which were signed with a development key.
 - Voice interruption needs a phone that removes its own echo. Others fall back to tapping.
 - Words spoken over Hermes's voice are often misheard. An interruption stops Hermes reliably; a whole sentence spoken over it may not be understood.
-- Recognition quality depends on the Whisper model chosen in Hermes.
+- Recognition quality depends on the recognition service configured in Hermes or, for fast local recognition, the multilingual Whisper Base model.
 - Local speech engines and voice profiles need a separate installation. The Windows OmniVoice loader requires a compatible NVIDIA GPU.
 - Desktop relay hosting has been tested over loopback. Mobile data through a real router, dynamic DNS changes and private VPN routing still need field testing.
 - The model of a chat is fixed once the chat has begun.

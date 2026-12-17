@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/binary"
 	"math"
 	"strings"
@@ -28,6 +29,7 @@ const (
 
 // ListenOptions tune when a pause counts. Zero values mean the defaults.
 type ListenOptions struct {
+	Realtime    bool   `json:"realtime"`
 	FastSTT     bool   `json:"fast_stt"`
 	Language    string `json:"language"`
 	PhraseGapMs int    `json:"phrase_gap_ms"` // silence that ends a phrase and sends it off, default 500
@@ -72,9 +74,14 @@ type listener struct {
 	lastLvl   time.Time
 	spokeEnd  time.Time // when the speaker last stopped
 
-	segments []*segment
-	work     chan func()
-	usual    []float64 // how loud the speaker's last phrases were, see loudness.go
+	segments          []*segment
+	previewEnabled    bool
+	cancelPreview     context.CancelFunc
+	cancelRecognition context.CancelFunc
+	phraseID          int
+	hesitation        int // longest pause within this turn, in frames
+	work              chan func()
+	usual             []float64 // how loud the speaker's last phrases were, see loudness.go
 	// Turns a phrase into text. Nil means Hermes on the PC; tests put their own in.
 	hear func(wav []byte) (string, error)
 
@@ -125,6 +132,9 @@ func wav(samples []int16) []byte {
 //	{"e":"quiet"}                      a turn ended with nothing understandable in it
 func (c *Core) ListenStart(o ListenOptions) {
 	c.ListenStop()
+	if o.Realtime {
+		o.FastSTT = true
+	}
 	if o.PhraseGapMs <= 0 {
 		o.PhraseGapMs = 500
 	}
@@ -135,16 +145,40 @@ func (c *Core) ListenStart(o ListenOptions) {
 		o.EchoTailMs = 200
 	}
 	l := &listener{c: c, opts: o, work: make(chan func(), 64)}
+	if o.Realtime {
+		// Resolve the narrator while the caller is still speaking. Otherwise
+		// the first model request waits behind SpeakStart's PC lookup.
+		go c.LocalVoice()
+	}
 	if o.FastSTT {
+		ctx, cancel := context.WithCancel(context.Background())
+		l.cancelRecognition = cancel
 		l.work <- func() {
 			// A zero-length request preloads the local model. Require a positive
 			// reply before sending a phrase, even after a Desktop downgrade.
-			_, readyErr := c.fastTranscript([]byte{}, o.Language)
+			ready, readyErr := c.recognizeLocal(ctx, nil, o.Language, o.Realtime)
+			l.mu.Lock()
+			l.previewEnabled = o.Realtime && readyErr == nil && ready.Device == "cuda"
+			l.mu.Unlock()
 			l.hear = func(wav []byte) (string, error) {
 				if readyErr != nil {
 					return "", readyErr
 				}
-				return c.fastTranscript(wav[44:], o.Language)
+				started := time.Now()
+				result, err := c.recognizeLocal(ctx, wav[44:], o.Language, o.Realtime)
+				if o.Realtime {
+					l.mu.Lock()
+					if !l.stopped {
+						c.emit(map[string]any{"t": "voice", "e": "recognition", "wait_ms": time.Since(started).Milliseconds(), "device": result.Device})
+					}
+					l.mu.Unlock()
+				}
+				if o.Realtime && result.Device != "cuda" {
+					l.mu.Lock()
+					l.previewEnabled = false
+					l.mu.Unlock()
+				}
+				return result.Transcript, err
 			}
 		}
 	}
@@ -171,6 +205,12 @@ func (c *Core) ListenStop() {
 	l.mu.Lock()
 	if !l.stopped {
 		l.stopped = true
+		if l.cancelPreview != nil {
+			l.cancelPreview()
+		}
+		if l.cancelRecognition != nil {
+			l.cancelRecognition()
+		}
 		close(l.work)
 		if l.aec != nil {
 			l.aec.Close()
@@ -339,6 +379,12 @@ func (l *listener) frame(f []int16) {
 			}
 		}
 		if yes >= need {
+			l.phraseID++
+			if l.turnOpen {
+				l.hesitation = max(l.hesitation, l.silence)
+			} else {
+				l.hesitation = 0
+			}
 			// Speech has begun. Take the last moments along, so the first sound is not lost.
 			l.inSpeech, l.silence, l.voiced = true, 0, yes
 			l.overVoice = l.loud && l.opts.EchoFree
@@ -353,7 +399,7 @@ func (l *listener) frame(f []int16) {
 			l.c.emit(map[string]any{"t": "voice", "e": "speech"})
 		} else if l.turnOpen {
 			l.silence++
-			if l.silence >= l.frames(l.opts.TurnGapMs) {
+			if l.silence >= l.turnFrames() && (!l.opts.Realtime || yes < 3) {
 				l.endTurn()
 			}
 		}
@@ -363,17 +409,28 @@ func (l *listener) frame(f []int16) {
 	l.current = append(l.current, f...)
 	if isSpeech {
 		l.voiced++
+		l.hesitation = max(l.hesitation, l.silence)
 		l.silence = 0
 		l.spokeEnd = time.Now()
+		if l.previewEnabled && l.voiced <= l.frames(6000) && l.voiced%l.frames(1800) == 0 {
+			l.preview()
+		}
 	} else {
 		l.silence++
 	}
 	tooLong := len(l.current) >= ListenRate*20
-	if l.silence >= l.frames(l.opts.PhraseGapMs) || tooLong {
+	gap := l.frames(l.opts.PhraseGapMs)
+	if l.opts.Realtime && !l.overVoice && l.floor < 180 && l.hesitation < l.frames(160) {
+		gap = min(gap, l.frames(280))
+	}
+	if l.silence >= gap || tooLong {
+		if l.cancelPreview != nil {
+			l.cancelPreview()
+		}
 		l.inSpeech = false
 		l.votes = l.votes[:0]
 		samples := l.current
-		if !tooLong && len(samples) > l.silence*frameLen {
+		if !tooLong && l.silence > l.frames(160) && len(samples) > l.silence*frameLen {
 			samples = samples[:len(samples)-(l.silence-l.frames(160))*frameLen] // keep a short tail of the pause
 		}
 		least := l.frames(240) // shorter than that is a click or a cough, not a word
@@ -398,6 +455,59 @@ func (l *listener) frame(f []int16) {
 		if tooLong {
 			l.silence = 0
 		}
+	}
+}
+
+// Only shorten the Short preset. Leave space for slower speakers and noisy rooms.
+func (l *listener) turnFrames() int {
+	gap := l.frames(l.opts.TurnGapMs)
+	if !l.opts.Realtime || l.opts.TurnGapMs != 800 || l.floor >= 180 || l.overVoice {
+		return gap
+	}
+	return min(gap, max(l.frames(460), l.hesitation+l.frames(300)))
+}
+
+// Provisional words only update the live caption. Always decode the full phrase
+// again for the chat. Bound the work to three snapshots and one outstanding call.
+func (l *listener) preview() {
+	if l.cancelPreview != nil || l.loud || l.overVoice || len(l.current) > 8*ListenRate ||
+		!loudEnough(loudest(l.current), usualOf(l.usual), false) {
+		return
+	}
+	id := l.phraseID
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	samples := append([]int16(nil), l.current...)
+	valid := func() bool { return !l.stopped && l.previewEnabled && l.inSpeech && !l.loud && l.phraseID == id }
+	select {
+	case l.work <- func() {
+		defer cancel()
+		l.mu.Lock()
+		if !valid() {
+			l.cancelPreview = nil
+			l.mu.Unlock()
+			return
+		}
+		l.mu.Unlock()
+		// A slow caption must never hold up the final transcript. Abort its
+		// HTTP request as soon as the phrase ends, including on relay links.
+		result, err := l.c.recognizeLocal(ctx, wav(samples)[44:], l.opts.Language, true)
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.cancelPreview = nil
+		if ctx.Err() == context.Canceled {
+			return
+		}
+		if err != nil || result.Device != "cuda" {
+			l.previewEnabled = false
+			return
+		}
+		if text := withoutMishearings(strings.TrimSpace(result.Transcript)); valid() && text != "" {
+			l.c.emit(map[string]any{"t": "voice", "e": "preview", "text": strings.TrimSpace(joined(l.segments) + " " + text)})
+		}
+	}:
+		l.cancelPreview = cancel
+	default:
+		cancel()
 	}
 }
 

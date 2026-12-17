@@ -130,7 +130,8 @@ func (c *Core) SetSpeakOnPhone(on bool) {
 type speech struct {
 	// A non-nil map forbids fallback, even if Desktop has no voices.
 	locked   map[string]string
-	narrator string // set by the single locked worker before the first synthesis
+	narrator string                 // set by the single locked worker before the first synthesis
+	inline   *voicelang.InlineAudio // short answer delivered in the model stream, guarded by mu
 	c        *Core
 	id       int64
 
@@ -388,11 +389,17 @@ func unspaced(r rune) bool {
 // cutPoint returns how many characters from the front make a piece, or 0 when the text has to
 // grow first. A piece ends where a sentence ends, once it is long enough.
 func cutPoint(r []rune, made int, slow bool, mode string) int {
+	if made == 0 && mode == "realtime" && len(r) <= 168 && voicelang.ShortReply(string(r)) {
+		return 0
+	}
 	least, clause, words := pieceSize(made, slow)
 	// Begin synthesis before a long opening sentence is complete. Keep later
 	// pieces long enough for the voice to preserve its cadence.
 	if made == 0 {
 		switch mode {
+		case "realtime":
+			// Keep short, single-sentence answers intact for inline audio.
+			least, clause, words = 6, 14, 46
 		case "fast":
 			least, clause, words = 9, 17, 30
 		case "balanced":
@@ -663,6 +670,14 @@ func (s *speech) sayLocally(p *piece, report bool, began time.Time) bool {
 	if s.locked != nil {
 		if report {
 			s.narrator = s.locked[voicelang.Narrator(p.text)]
+			s.mu.Lock()
+			a := s.inline
+			s.inline = nil
+			s.mu.Unlock()
+			if a != nil && a.Text == p.text && a.Voice == s.narrator {
+				s.c.emit(map[string]any{"t": "speech", "e": "inline"})
+				return s.appendSound(p, a.MP3, mp3Mark, p.text, report, began)
+			}
 		}
 		answer, err = s.c.pinnedSpeech(p.text, true, s.narrator, s.mode)
 	} else {

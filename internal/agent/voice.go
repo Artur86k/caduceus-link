@@ -217,6 +217,7 @@ func (v *voiceBox) stop() {
 }
 
 type voiceLine struct {
+	Device     string `json:"device"`
 	FastSTT    bool   `json:"fast_stt"`
 	Transcript string `json:"transcript"`
 	Encoding   string `json:"encoding"`
@@ -396,7 +397,7 @@ func (v *voiceBox) sayWithProfiles(text string, profiles map[string]string, prev
 	}
 	if omniName.MatchString(parts[0].Voice) {
 		ask["pack"] = true
-		if mode == "fast" || mode == "balanced" {
+		if mode == "fast" || mode == "balanced" || mode == "realtime" {
 			ask["mode"] = mode
 		}
 	}
@@ -562,7 +563,8 @@ func (p *hermesProxy) voiceState() map[string]any {
 			}
 		}
 	}
-	return map[string]any{"on": on, "languages": languages, "profiles": profiles, "chosen": chosen, "synthesis_modes": len(profiles) > 0, "fast_stt": on && p.voice.fastSTT.Load()}
+	fast := on && p.voice.fastSTT.Load()
+	return map[string]any{"on": on, "languages": languages, "profiles": profiles, "chosen": chosen, "synthesis_modes": len(profiles) > 0, "fast_stt": fast, "realtime": fast && len(profiles) > 0}
 }
 
 // An explicit request from a paired phone. Never forward a local-only recording
@@ -603,13 +605,13 @@ func (p *hermesProxy) handleFastSTT(w http.ResponseWriter, r *http.Request) {
 	if r.Context().Err() != nil {
 		return
 	}
-	hl, _, err := v.askLocked(python, map[string]any{"pcm": base64.StdEncoding.EncodeToString(pcm), "language": language})
+	hl, _, err := v.askLocked(python, map[string]any{"pcm": base64.StdEncoding.EncodeToString(pcm), "language": language, "realtime": r.URL.Query().Get("realtime") == "1"})
 	if err != nil {
 		http.Error(w, "local recognition failed", http.StatusServiceUnavailable)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"transcript": hl.Transcript, "ok": true})
+	json.NewEncoder(w).Encode(map[string]any{"transcript": hl.Transcript, "ok": true, "device": hl.Device})
 }
 
 func (p *hermesProxy) handleVoiceState(w http.ResponseWriter, _ *http.Request) {

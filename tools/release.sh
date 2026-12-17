@@ -42,7 +42,7 @@ cp deploy/caduceus-relay.service "$OUT/desktop/relay/"
 echo "== programs for Windows"
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -H=windowsgui" -o "$OUT/desktop/caduceus-desktop.exe" ./cmd/caduceus-desktop
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$OUT/caduceus-link-cli-$V-windows-x64.exe" ./cmd/caduceus
-cp LICENSE NOTICE tools/omni_cuda.py "$OUT/desktop/"
+cp LICENSE NOTICE tools/omni_cuda.py tools/Setup-Voice-Recognition.bat tools/voice_setup.py "$OUT/desktop/"
 cat > "$OUT/desktop/README.txt" <<EOF
 Caduceus Link Desktop $V
 
@@ -52,8 +52,21 @@ The PC side of Caduceus Link: it lets your paired phones reach Hermes Agent on t
 2. Start caduceus-desktop.exe. Choose an existing relay, set up a Linux server, or run the relay on this PC.
 3. Use Phones to pair the Android app.
 
-The optional omni_cuda.py loader is for local OmniVoice installations on Windows.
-See https://github.com/Artur86k/caduceus-link/blob/main/docs/DESKTOP.md for setup.
+Optional local speech recognition on Windows
+
+1. Set up OmniVoice first. The ZIP includes the omni_cuda.py loader.
+   https://github.com/Artur86k/caduceus-link/blob/v$V/docs/DESKTOP.md#omnivoice-on-windows
+2. Quit Desktop from the tray. Double-click Setup-Voice-Recognition.bat.
+   Choose your OmniVoice folder. Allow installation of faster-whisper and
+   multilingual Whisper Base if missing. The first download needs internet.
+3. After the offline recognition test, start Desktop from the batch file.
+   Enable Make the voice on this PC in Preferences and wait for it to load.
+4. Open Settings > Voice on Android. Use PC voices and enable Fast local
+   recognition or Real-time conversation. Start a hands-free conversation.
+
+Run Setup-Voice-Recognition.bat --check for an offline check only.
+Use Setup-Voice-Recognition.bat --start for later launches with OmniVoice.
+Keep voice_setup.py next to the batch file and the Desktop program.
 
 relay\\    the relay for Linux servers (x86-64 and ARM64) and its service file.
           Caduceus Link Desktop installs it on your server for you, or you copy it by hand.
@@ -61,7 +74,7 @@ relay\\    the relay for Linux servers (x86-64 and ARM64) and its service file.
 Settings, this PC's key and the paired phones are kept in %AppData%\\caduceus.
 Full instructions, the source and the licence: https://github.com/Artur86k/caduceus-link
 EOF
-( cd "$OUT/desktop" && python -I -m zipfile -c "../caduceus-link-desktop-$V-windows-x64.zip" caduceus-desktop.exe relay omni_cuda.py README.txt LICENSE NOTICE )
+( cd "$OUT/desktop" && python -I -m zipfile -c "../caduceus-link-desktop-$V-windows-x64.zip" caduceus-desktop.exe relay omni_cuda.py Setup-Voice-Recognition.bat voice_setup.py README.txt LICENSE NOTICE )
 
 echo "== Caduceus Link Desktop for Linux"
 for arch in amd64 arm64; do
@@ -94,7 +107,10 @@ if [ "$1" != "--no-app" ]; then
 fi
 
 rm -rf "$OUT/desktop"
-sed "s/VERSION/$V/g" tools/release-files.md > "$OUT/RELEASE-NOTES.md"
+{
+  if [ -f "docs/releases/$V.md" ]; then cat "docs/releases/$V.md"; fi
+  sed "s/VERSION/$V/g" tools/release-files.md
+} > "$OUT/RELEASE-NOTES.md"
 ( cd "$OUT" && sha256sum * > SHA256SUMS.txt )
 echo "== done"
 ls -l "$OUT"
