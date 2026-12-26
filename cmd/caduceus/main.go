@@ -20,7 +20,7 @@ import (
 	"caduceus/internal/wire"
 )
 
-const version = "0.1.20"
+const version = "0.1.21"
 
 const usage = `caduceus ` + version + ` - private link between a phone and Hermes on a home PC
 

@@ -1280,5 +1280,5 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
 }
 
 object BuildInfo {
-    const val VERSION = "0.1.20"
+    const val VERSION = BuildConfig.VERSION_NAME
 }

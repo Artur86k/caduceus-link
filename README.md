@@ -2,7 +2,7 @@
 
 Chat with [Hermes Agent](https://github.com/NousResearch/hermes-agent) on your Windows or Linux PC from an Android phone. Send files, search a conversation, or talk hands-free with a local voice.
 
-**[Download Caduceus Link 0.1.19](https://github.com/Artur86k/caduceus-link/releases/latest)** · [Setup guide](docs/SETUP.md) · [Choose a relay](docs/RELAY.md)
+**[Download Caduceus Link 0.1.21](https://github.com/Artur86k/caduceus-link/releases/latest)** · [Setup guide](docs/SETUP.md) · [Choose a relay](docs/RELAY.md)
 
 The phone and PC encrypt their connection end to end. You control the relay that carries the traffic. It can run inside Desktop, so you can use a home connection or a private VPN without renting a server. Hermes can still send data to any external model, tool or speech service you configure.
 
@@ -12,7 +12,7 @@ The phone and PC encrypt their connection end to end. You control the relay that
 | **Caduceus Link Desktop** | the PC that runs Hermes | A small program in the system tray. It admits paired phones and passes their requests to Hermes |
 | **Caduceus Link Relay** | Inside Desktop or on a separate server | Connects the phone and PC and forwards encrypted traffic |
 
-**New in 0.1.19** · Answer Hermes questions by voice or tap, select several options, and keep one narrator throughout a reply. Try **Real-time conversation** for shorter pauses. The Windows ZIP includes [a setup tool for local speech recognition](docs/DESKTOP.md#local-speech-recognition-on-windows).
+**New in 0.1.21** · Browse earlier chats by Hermes agent, search across agents and remember a separate model choice for each agent on each PC. Model only voice chats can use [Realtime1-Mini on Windows](docs/DESKTOP.md#realtime1-mini-for-model-only-voice-chats).
 
 ---
 
@@ -98,6 +98,7 @@ sequenceDiagram
 
 ## What the app can do
 
+- **Find chats by agent.** In Earlier chats, tap an agent to filter the list or choose **All** to search across agents. Tap the plus next to a group to start a chat with that agent.
 - **Chat with Hermes** as at the PC: streamed answers, the model's reasoning, tool activity, approvals and questions from Hermes.
 - **Search the current chat.** Tap **⋮** on a message to copy, share or find text. Choose a matching snippet to jump to that message.
 - **Send pictures and files.** Pictures are shrunk on the phone. Text files, PDFs and anything else go to Hermes as attachments, up to 100 MB each.
