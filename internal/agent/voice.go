@@ -564,7 +564,7 @@ func (p *hermesProxy) voiceState() map[string]any {
 		}
 	}
 	fast := on && p.voice.fastSTT.Load()
-	return map[string]any{"on": on, "languages": languages, "profiles": profiles, "chosen": chosen, "synthesis_modes": len(profiles) > 0, "fast_stt": fast, "realtime": fast && len(profiles) > 0}
+	return map[string]any{"on": on, "languages": languages, "profiles": profiles, "chosen": chosen, "synthesis_modes": len(profiles) > 0, "fast_stt": fast, "realtime": fast && len(profiles) > 0, "realtime1": on && len(profiles) > 0 && p.fish != nil}
 }
 
 // An explicit request from a paired phone. Never forward a local-only recording

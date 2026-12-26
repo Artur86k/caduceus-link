@@ -216,6 +216,20 @@ During hands-free use, real-time mode temporarily selects Fast synthesis, locks 
 
 End the conversation to restore your usual speech settings. Turn off **Real-time conversation** to disable these overrides for future conversations. On phones where **Interrupt by speaking** makes the microphone too quiet, use tap to interrupt.
 
+#### Realtime1-Mini for Model only voice chats
+
+On Windows, set `CADUCEUS_REALTIME1` to an absolute directory on a fast SSD and restart Desktop. Keep the existing OmniVoice setup enabled. This build was tested with an RTX 3080 Ti, llama.cpp b13541 for CUDA 12.4, and these files under that directory.
+
+- `llama/llama-server.exe` and the matching DLLs
+- `models/Realtime1-Mini-Thinker-Q4_K_M.gguf`
+- `models/mmproj-Realtime1-Mini-Thinker-Q8_0.gguf`
+
+In Android **Settings → Voice**, use PC voices and enable **Realtime1-Mini**. Long-press **New chat**, choose **Model only** or **Temporary chat, model only**, then tap **Start a conversation**. Changes apply when starting a conversation. Typed messages and Hermes chats keep their usual model.
+
+The phone detects a pause and sends the completed turn over the paired link. Realtime1-Mini hears the recording and generates text. OmniVoice speaks the reply. Keep each turn under one minute. With **Fast local recognition** off, the usual path skips Whisper and shows `[Voice message]` in the chat. Earlier spoken questions without captions are omitted from text history. Turn recognition on for Whisper captions and spoken commands. If direct generation fails, the app tries local recognition and the regular Model only route. Turn off **Realtime1-Mini** to use the previous voice path.
+
+Desktop waits for idle Qwen4 in Strata on port 47831 before unloading its weights. Busy or queued work prevents the switch. Starting a cold model may take tens of seconds. Desktop releases its loopback voice server at the end of the conversation, after 90 seconds of inactivity, or for a regular model request. The next text request can wake Qwen4.
+
 ### Piper
 
 In PowerShell:

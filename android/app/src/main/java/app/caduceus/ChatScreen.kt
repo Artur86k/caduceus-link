@@ -278,8 +278,13 @@ private fun ChatBody(model: AppModel, listOpen: Boolean, onSessions: () -> Unit,
     val count = model.items.size
     val tail = (model.items.lastOrNull() as? AssistantItem)?.let { it.text.length + it.thinking.length } ?: 0
     val viewport by remember { androidx.compose.runtime.derivedStateOf { list.layoutInfo.viewportSize.height } }
-    LaunchedEffect(count, tail, model.busy, viewport, model.sessionId, bottomPx, follow) {
-        if (follow && count > 0) list.scrollToItem(count)
+    // A thumbnail can grow after the footer was reached, without any text changing.
+    // Re-align only while following, never while the reader is scrolling back.
+    val below by remember(list) {
+        androidx.compose.runtime.derivedStateOf { follow && list.canScrollForward && !list.isScrollInProgress }
+    }
+    LaunchedEffect(count, tail, model.busy, viewport, model.sessionId, bottomPx, follow, below) {
+        if (follow && count > 0 && !list.isScrollInProgress) list.scrollToItem(count)
     }
 
     // The chat fills the whole screen. The title, the buttons and the message field float above it,
@@ -401,10 +406,10 @@ private fun ChatBody(model: AppModel, listOpen: Boolean, onSessions: () -> Unit,
                             StatusLine(link, model.pairing.pc, Modifier.weight(1f, fill = false))
                             if (model.pcs.size in 2..8) PcDots(model.pcs.indexOfFirst { it.id == model.pcId }, model.pcs.size)
                         }
-                        if (model.chatKind != ChatKind.Hermes) {
+                        if (model.chatKind != ChatKind.Hermes || model.chatProfile.isNotEmpty() || model.agentName("") != "Hermes") {
                             Text(
                                 if (model.temporary) tr("Temporary chat") + " · " + (if (model.chatKind == ChatKind.Raw) tr("Model only") else "Hermes")
-                                else if (model.chatKind == ChatKind.Raw) tr("Model only") else tr("Clean Hermes chat"),
+                                else if (model.chatKind == ChatKind.Raw) tr("Model only") else model.agentName(model.chatProfile),
                                 maxLines = 1,
                                 color = MaterialTheme.colorScheme.primary,
                                 style = MaterialTheme.typography.labelSmall,
@@ -413,14 +418,37 @@ private fun ChatBody(model: AppModel, listOpen: Boolean, onSessions: () -> Unit,
                         model.shownModel?.let { ModelLine(it, model.modelOpen) }
                     }
                 }
-                // A tap starts a chat with Hermes as usual. A long press offers the other kinds.
+                // Stay with the current agent on a tap. Long press to switch.
                 Box {
                     var kinds by remember { mutableStateOf(false) }
-                    FloatButton(painterResource(R.drawable.ic_chat_add), tr("New chat"), onLongClick = { kinds = true }) { model.newChat() }
+                    FloatButton(painterResource(R.drawable.ic_chat_add), tr("New chat"), onLongClick = { model.discoverAgents(); kinds = true }) {
+                        if (model.temporary || model.chatKind == ChatKind.Raw) model.newChat()
+                        else model.newChat(model.chatKind, profile = model.chatProfile)
+                    }
                     DropdownMenu(expanded = kinds, onDismissRequest = { kinds = false }) {
+                        for (agent in model.agents) {
+                            DropdownMenuItem(
+                                text = {
+                                    Column(Modifier.width(250.dp)) {
+                                        Text(agent.label, style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            when (agent.id) {
+                                                "" -> tr("Tools, memory and skills, as usual.")
+                                                "clean" -> tr("Tools, but none of Hermes's notes about you and no learned skills.")
+                                                else -> tr("New chat with %s", agent.label)
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    kinds = false
+                                    model.newChat(agentKind(agent.id), profile = agent.id)
+                                },
+                            )
+                        }
                         for ((kind, name, what) in listOf(
-                            Triple(ChatKind.Hermes to false, tr("Hermes chat"), tr("Tools, memory and skills, as usual.")),
-                            Triple(ChatKind.Clean to false, tr("Clean Hermes chat"), tr("Tools, but none of Hermes's notes about you and no learned skills.")),
                             Triple(ChatKind.Raw to false, tr("Model only"), tr("Straight to the model: no tools and no memory. Kept on this phone only.")),
                             Triple(ChatKind.Clean to true, tr("Temporary chat"), tr("Hermes with its tools, but without its notes about you. In no list, and erased from the PC when you leave it.")),
                             Triple(ChatKind.Raw to true, tr("Temporary chat, model only"), tr("Straight to the model. Nothing is kept anywhere.")),
@@ -780,7 +808,10 @@ private fun Footer(model: AppModel) {
 @Composable
 private fun ItemView(item: Item, model: AppModel, edit: Boolean, again: Boolean, onZoom: (File) -> Unit, onFind: () -> Unit) {
     when (item) {
-        is UserItem -> UserBubble(item, model.showTimes, onZoom, onFind, if (edit) ({ changed -> model.redo(changed) }) else null)
+        is UserItem -> {
+            if (!item.imagesFetched) LaunchedEffect(item.key) { model.fetchSent(item) }
+            UserBubble(item, model.showTimes, onZoom, onFind, if (edit) ({ changed -> model.redo(changed) }) else null)
+        }
         is AssistantItem -> AssistantBlock(item, model, again, onZoom, onFind)
         is ToolItem -> ToolRow(item, model.showTimes)
         is ApprovalItem -> ApprovalCard(item, model)
@@ -836,6 +867,7 @@ private fun UserBubble(item: UserItem, showTimes: Boolean, onZoom: (File) -> Uni
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         Column(Modifier.widthIn(max = 320.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!item.imagesFetched) Text(tr("%s (being fetched)", tr("Photo")), style = MaterialTheme.typography.labelMedium)
             for (f in item.images) Picture(f, Modifier.width(220.dp)) { onZoom(f) }
             for (f in item.files) FileChip(f.name, f.size)
             if (item.text.isNotEmpty()) {
@@ -1233,7 +1265,7 @@ private fun TalkPanel(model: AppModel) {
     val (label, colour) = if (loadingFor > 2500 && (model.talkPhase == AppModel.Talk.Thinking || model.talkPhase == AppModel.Talk.Listening)) {
         tr("The model is loading on the PC: %s", span(loadingFor)) to scheme.outline
     } else when (model.talkPhase) {
-        AppModel.Talk.Listening -> tr("Listening. Just talk.") to scheme.primary
+        AppModel.Talk.Listening -> (if (model.fishTalk) "Realtime1-Mini · " + tr("Listening. Just talk.") else tr("Listening. Just talk.")) to scheme.primary
         AppModel.Talk.Choosing -> (if (model.pendingQuestion?.choices.isNullOrEmpty()) tr("Waiting for your answer") else tr("Waiting for your choice")) to scheme.primary
         AppModel.Talk.Hearing -> tr("Hearing you") to scheme.primary
         AppModel.Talk.Thinking -> tr("Hermes is thinking. Tap here to cancel.") to scheme.outline

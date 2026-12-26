@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"math"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"caduceus/internal/aec"
+	"caduceus/internal/voicepcm"
 )
 
 // Listening without a button.
@@ -29,6 +31,7 @@ const (
 
 // ListenOptions tune when a pause counts. Zero values mean the defaults.
 type ListenOptions struct {
+	Realtime1   bool   `json:"realtime1"`
 	Realtime    bool   `json:"realtime"`
 	FastSTT     bool   `json:"fast_stt"`
 	Language    string `json:"language"`
@@ -54,8 +57,11 @@ type segment struct {
 }
 
 type listener struct {
-	c    *Core
-	opts ListenOptions
+	audio        []int16
+	tooLong      bool
+	pendingAudio *spokenTurn
+	c            *Core
+	opts         ListenOptions
 
 	mu        sync.Mutex
 	stopped   bool
@@ -132,7 +138,10 @@ func wav(samples []int16) []byte {
 //	{"e":"quiet"}                      a turn ended with nothing understandable in it
 func (c *Core) ListenStart(o ListenOptions) {
 	c.ListenStop()
-	if o.Realtime {
+	if !o.Realtime {
+		o.Realtime1 = false
+	}
+	if o.Realtime && !o.Realtime1 {
 		o.FastSTT = true
 	}
 	if o.PhraseGapMs <= 0 {
@@ -145,6 +154,10 @@ func (c *Core) ListenStart(o ListenOptions) {
 		o.EchoTailMs = 200
 	}
 	l := &listener{c: c, opts: o, work: make(chan func(), 64)}
+	if o.Realtime1 && !o.FastSTT {
+		// In direct mode the model hears audio. A local caption is optional.
+		l.hear = func([]byte) (string, error) { return voicePlaceholder, nil }
+	}
 	if o.Realtime {
 		// Resolve the narrator while the caller is still speaking. Otherwise
 		// the first model request waits behind SpeakStart's PC lookup.
@@ -205,6 +218,8 @@ func (c *Core) ListenStop() {
 	l.mu.Lock()
 	if !l.stopped {
 		l.stopped = true
+		l.audio = nil
+		l.pendingAudio = nil
 		if l.cancelPreview != nil {
 			l.cancelPreview()
 		}
@@ -513,6 +528,14 @@ func (l *listener) preview() {
 
 // sendPhrase queues one phrase to be turned into text. Called with the lock held.
 func (l *listener) sendPhrase(samples []int16, level float64, overVoice bool) {
+	if l.opts.Realtime1 && !l.tooLong {
+		if len(l.audio)+len(samples) <= 60*ListenRate {
+			l.audio = append(l.audio, samples...)
+		} else {
+			l.tooLong = true
+			l.audio = nil
+		}
+	}
 	seg := &segment{}
 	l.segments = append(l.segments, seg)
 	segs := l.segments
@@ -522,6 +545,9 @@ func (l *listener) sendPhrase(samples []int16, level float64, overVoice bool) {
 			hear = func(b []byte) (string, error) { return l.c.TranscribeBytes(b, "audio/wav") }
 		}
 		text, err := hear(wav(samples))
+		if l.opts.Realtime1 && (err != nil || strings.TrimSpace(text) == "") {
+			text, err = voicePlaceholder, nil
+		}
 		l.mu.Lock()
 		seg.done = true
 		if err == nil {
@@ -542,6 +568,7 @@ func (l *listener) sendPhrase(samples []int16, level float64, overVoice bool) {
 		nothing := so == "" && l.turnOpen && !l.inSpeech && len(l.segments) == len(segs) && l.segments[0] == segs[0]
 		if nothing {
 			l.segments, l.turnOpen, l.silence = nil, false, 0
+			l.audio, l.tooLong = nil, false
 		}
 		l.mu.Unlock()
 		if !stopped && err != nil && l.opts.FastSTT {
@@ -578,6 +605,8 @@ func joined(segs []*segment) string {
 // endTurn reports the turn once every phrase of it has its text. Called with the lock held.
 func (l *listener) endTurn() {
 	l.turnOpen, l.silence = false, 0
+	audio, tooLong := l.audio, l.tooLong
+	l.audio, l.tooLong = nil, false
 	segs, ended := l.segments, l.spokeEnd
 	l.segments = nil
 	if len(segs) == 0 {
@@ -597,6 +626,29 @@ func (l *listener) endTurn() {
 			l.c.emit(map[string]any{"t": "voice", "e": "quiet"})
 			return
 		}
-		l.c.emit(map[string]any{"t": "voice", "e": "turn", "text": text, "wait_ms": time.Since(ended).Milliseconds()})
+		event := map[string]any{"t": "voice", "e": "turn", "text": text, "wait_ms": time.Since(ended).Milliseconds()}
+		if l.opts.Realtime1 {
+			if tooLong && strings.Contains(text, voicePlaceholder) {
+				l.c.emit(map[string]any{"t": "voice", "e": "recognizer_error"})
+				l.c.emit(map[string]any{"t": "voice", "e": "quiet"})
+				return
+			}
+			if len(audio) > 0 {
+				turn := &spokenTurn{id: rand.Text(), packed: voicepcm.Pack(wav(audio)[44:]), language: l.opts.Language}
+				if strings.Contains(text, voicePlaceholder) {
+					event["text"] = voicePlaceholder
+					turn.needsCaption = true
+				}
+				l.mu.Lock()
+				if l.stopped {
+					l.mu.Unlock()
+					return
+				}
+				l.pendingAudio = turn
+				l.mu.Unlock()
+				event["audio_id"] = turn.id
+			}
+		}
+		l.c.emit(event)
 	})
 }

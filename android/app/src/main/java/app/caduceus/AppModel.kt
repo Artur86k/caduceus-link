@@ -1,6 +1,7 @@
 package app.caduceus
 
 import android.app.Application
+import androidx.compose.runtime.mutableStateMapOf
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -20,6 +21,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -41,6 +46,7 @@ data class UserItem(
     val voice: Boolean = false,
     /** Paths on the PC of pictures sent earlier, found in a reopened chat. Fetched on demand. */
     val remote: List<String> = emptyList(),
+    val imagesFetched: Boolean = remote.isEmpty(),
     /** When it was sent, in milliseconds since 1970. Zero when unknown. */
     val at: Long = System.currentTimeMillis(),
     /** Files sent with the message that are not pictures. */
@@ -188,7 +194,12 @@ data class SessionRow(
     val messages: Int,
     val running: Boolean,
     val kind: ChatKind = ChatKind.Hermes,
-)
+    val profile: String = "",
+    val unread: Boolean = false,
+) {
+    val group: String get() = if (kind == ChatKind.Raw) PHONE_GROUP else profile
+    val key: String get() = if (profile.isEmpty()) id else "$profile:$id"
+}
 
 private val MEDIA_LINE = Regex("(?m)^[ \\t>*-]*MEDIA:\\s*(\\S.*?)\\s*$")
 // Hermes desktop shows a page next to the chat for a line like ::preview{file="C:\\charts\\prices.html"}.
@@ -201,10 +212,6 @@ private val PICTURE = Regex("(?i)\\.(png|jpe?g|webp|gif|bmp)$")
 private val PAGE = Regex("(?i)\\.(html?|svg)$")
 private val VIDEO = Regex("(?i)\\.(mp4|m4v|webm|mkv|mov|3gp)$")
 private val AUDIO = Regex("(?i)\\.(mp3|ogg|opus|wav|m4a|aac|flac)$")
-
-// Hermes stores a sent picture inside the message text, as a description and a path in square brackets.
-private val SENT_PICTURE =
-    Regex("(?s)\\[The user sent an image~.*?\\]\\s*\\[If you need a closer look, use vision_analyze with image_url: (.+?) ~\\]\\s*")
 
 // Hermes keeps a sent file inside the message too: a line "@file:<where>" before the user's
 // words, and after them, under a heading, what it read from the file.
@@ -228,12 +235,6 @@ fun splitSentFiles(content: String): Pair<String, List<String>> {
     return text.trim() to names
 }
 
-/** Splits a stored user message into what the user wrote and the PC paths of the pictures sent with it. */
-fun splitSentPictures(content: String): Pair<String, List<String>> {
-    val paths = SENT_PICTURE.findAll(content).map { it.groupValues[1].trim() }.toList()
-    return SENT_PICTURE.replace(content, "").trim() to paths
-}
-
 /**
  * The throwaway message sent to a new chat when a conversation starts, and removed again.
  * It must not ask for anything that would spoil later answers if it ever stayed in the chat:
@@ -254,6 +255,7 @@ fun cleanTitle(raw: String): String {
         text.isEmpty() && files.isNotEmpty() -> files.first().takeUnless { it.endsWith("...") || it.endsWith("…") } ?: tr("File")
         text.startsWith(WARM_UP) -> "" // the throwaway message that readies a new chat is never a title
         text.startsWith("[The user sent an image~") -> tr("Photo") // cut off before the user's own words
+        text.startsWith("@image:") -> tr("Photo")
         text.isEmpty() && pictures.isNotEmpty() -> tr("Photo")
         else -> text
     }
@@ -514,6 +516,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var realtime by mutableStateOf(prefs.getBoolean(own("realtime"), false))
         private set
     private var realtimeTalk = false
+    var fishAvailable by mutableStateOf(false)
+        private set
+    var fishVoice by mutableStateOf(prefs.getBoolean(own("realtime1"), false))
+        private set
+    var fishTalk by mutableStateOf(false)
+        private set
+    private var fishWarm: kotlinx.coroutines.Job? = null
+
+    fun changeFishVoice(on: Boolean) {
+        fishVoice = on
+        prefs.edit().putBoolean(own("realtime1"), on).apply()
+        if (on) changeRealtime(true)
+    }
 
     fun changeRealtime(on: Boolean) {
         realtime = on
@@ -618,6 +633,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Asks the PC to load the model the chat on screen needs, unless it was asked for that one a moment ago. */
     fun wakeModel() {
+        if (fishTalk || (chatKind == ChatKind.Raw && fishVoice && realtime && !speakOnPhone)) return
         val now = SystemClock.elapsedRealtime()
         if (!pairing.paired || !Link.state.value.online || modelWaking) return
         val shown = shownModel
@@ -821,7 +837,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Pinned chats first, and within each group the chat used last. */
     private fun ordered(rows: List<SessionRow>) =
-        rows.sortedWith(compareByDescending<SessionRow> { it.id in pinned }.thenByDescending { it.lastActive })
+        rows.sortedWith(compareByDescending<SessionRow> { it.key in pinned }.thenByDescending { it.lastActive })
 
     // ---- finding a chat ----
     //
@@ -846,34 +862,24 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Asks Hermes for the chats with [query] in their name. An old PC program or no connection gives none. */
-    suspend fun chatsNamed(query: String): List<SessionRow> {
+    suspend fun chatsNamed(query: String): List<SessionRow> = coroutineScope {
         val q = query.trim().take(100)
-        if (q.length < 2 || !Link.state.value.online) return emptyList()
+        if (q.length < 2 || !Link.state.value.online) return@coroutineScope emptyList()
         val pc = pcId
         val temp = tempChats().keys().asSequence().toSet()
-        val out = ArrayList<SessionRow>()
-        for (kind in listOf(ChatKind.Hermes, ChatKind.Clean)) {
-            val ask = JSONObject().put("scope", "stored").put("limit", 50).put("picker", true).put("query", q)
-            if (kind == ChatKind.Clean) ask.put("profile", CLEAN_PROFILE)
-            val list = runCatching { Link.call("session.list", ask, 30) }.getOrNull()?.optJSONArray("sessions") ?: continue
-            for (k in 0 until list.length()) {
-                val it = list.optJSONObject(k) ?: continue
-                out += SessionRow(
-                    id = it.str("id").ifEmpty { it.str("session_id") },
-                    title = cleanTitle(it.str("title")),
-                    preview = cleanTitle(it.str("preview")),
-                    lastActive = it.optDouble("last_active_at", it.optDouble("started_at", 0.0)),
-                    messages = it.optInt("message_count"),
-                    running = it.optBoolean("running"),
-                    kind = kind,
-                )
+        val found = agents.map { agent ->
+            async {
+                val ask = JSONObject().put("scope", "stored").put("limit", 50).put("picker", true)
+                    .put("query", q).forAgent(agent.id)
+                val list = runCatching { Link.call("session.list", ask, 30) }.getOrNull()
+                sessionRows(list, agent.id)
             }
-        }
-        if (pc != pcId) return emptyList()
-        return out.filter { it.id.isNotEmpty() && it.id !in temp }.distinctBy { it.id }
+        }.awaitAll().flatten()
+        if (pc != pcId) return@coroutineScope emptyList()
+        ordered(found.filter { it.id !in temp }.distinctBy { it.key })
     }
 
-    // ---- asking again ----
+    // ---- asking again    // ---- asking again ----
 
     /** A message is being taken back to be asked again. */
     var redoing by mutableStateOf(false)
@@ -933,7 +939,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun exportChat(row: SessionRow?, done: (File?) -> Unit) {
         viewModelScope.launch {
             val file = runCatching {
-                val open = row == null || row.id == sessionId
+                val open = row == null || (row.id == sessionId && row.profile == chatProfile)
                 val name = if (open) title else row!!.title.ifEmpty { row.preview }
                 val kind = if (open) chatKind else row!!.kind
                 val list: List<Item> = when {
@@ -947,7 +953,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     }
                     else -> {
                         val ask = JSONObject().put("session_id", row!!.id)
-                        if (kind == ChatKind.Clean) ask.put("profile", CLEAN_PROFILE)
+                        ask.forAgent(row.profile)
                         historyItems(Link.call("session.resume", ask, 180).optJSONArray("messages") ?: JSONArray())
                     }
                 }
@@ -972,7 +978,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 is UserItem -> {
                     head(tr("You"), it.at)
                     if (it.text.isNotBlank()) out.append(it.text.trim()).append("\n\n")
-                    repeat(it.images.size + it.remote.size) { out.append("_[").append(tr("Photo")).append("]_\n\n") }
+                    repeat(maxOf(it.images.size, it.remote.size)) { out.append("_[").append(tr("Photo")).append("]_\n\n") }
                     for (f in it.files) out.append("_[").append(tr("File")).append(": ").append(f.name).append("]_\n\n")
                 }
                 is AssistantItem -> if (!it.streaming && it.text.isNotBlank()) {
@@ -1138,16 +1144,53 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var chatKind by mutableStateOf(ChatKind.Hermes)
         private set
 
+    var chatProfile by mutableStateOf("")
+        private set
+    var agents by mutableStateOf(initialAgents())
+        private set
+    var unavailableAgents by mutableStateOf(emptySet<String>())
+        private set
+    private var listVersion = 0
+    private var rosterVersion = 0
+
+    // With several agents, show the full directory before expanding a long history.
+    fun expandedGroups(): Set<String> = prefs.getStringSet(own("expanded_agents"), null)?.toSet()
+        ?: if (agents.size >= 3) emptySet() else setOf("", CLEAN_PROFILE, PHONE_GROUP)
+
+    fun saveExpandedGroups(groups: Set<String>) {
+        prefs.edit().putStringSet(own("expanded_agents"), groups).apply()
+    }
+
+    fun agentName(id: String): String = agents.firstOrNull { it.id == id }?.label ?: agentLabel(id)
+
+    fun discoverAgents() {
+        val pc = pcId
+        val version = ++rosterVersion
+        viewModelScope.launch { roster(pc, version) }
+    }
+
+    private suspend fun roster(pc: String, version: Int): List<ChatAgent> {
+        val result = try {
+            parseAgents(Link.call("profiles.list", JSONObject().put("include_sessions", false), 12))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (pc == pcId && version == rosterVersion && result.isNotEmpty()) agents = result
+        return agents
+    }
+
     private var rawRuns = 0
     private var rawRun: String? = null // the answer the model is writing now, by the name it was asked under
 
-    /**
-     * A request to Hermes about the chat on screen. A clean chat lives in the second profile on
-     * the PC, and Hermes has to be told so with every request, or it looks for the chat in the
-     * main profile and the request waits for nothing.
-     */
-    private suspend fun hermes(method: String, params: JSONObject, timeoutSeconds: Int = 60): JSONObject =
-        Link.call(method, if (chatKind == ChatKind.Clean && !params.has("profile")) params.put("profile", CLEAN_PROFILE) else params, timeoutSeconds)
+    /** A request belongs to the profile that owns the session, even after switching chats. */
+    private suspend fun hermes(method: String, params: JSONObject, timeoutSeconds: Int = 60): JSONObject {
+        val sid = params.str("session_id")
+        val owner = if (sid.isBlank() || sid == sessionId) chatProfile
+            else prefs.getString(own("agent:$sid"), chatProfile).orEmpty()
+        return Link.call(method, params.forAgent(owner), timeoutSeconds)
+    }
 
     // ---- the model a chat runs on ----
     //
@@ -1164,22 +1207,22 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         cloudModels = on
         prefs.edit().putBoolean("cloud_models", on).apply()
         if (!on && pickedModel?.local != true) pickedModel = null
-        if (on && sessionId == null) pickedModel = rememberedPick(cleanChat)
+        if (on && sessionId == null) pickedModel = rememberedPick(chatProfile)
     }
 
     /** What Hermes offers: every model, and the one it uses when none is named. */
     class ModelList(val all: List<ModelChoice>, val standard: ModelChoice?)
 
-    // Kept apart for Hermes's two profiles: false is the main one, true the clean one.
-    private var modelLists by mutableStateOf(mapOf(false to storedModels(own("models_main")), true to storedModels(own("models_clean"))))
-    var modelsLoading by mutableStateOf(false)
-        private set
+    // Model options and the last manual choice belong to a profile on a specific PC.
+    private var modelLists by mutableStateOf(mapOf("" to storedModels(own("models_main")), CLEAN_PROFILE to storedModels(own("models_clean"))))
+    private val pendingModels = mutableStateMapOf<String, Long>()
+    val modelsLoading get() = chatProfile in pendingModels
     var modelsError by mutableStateOf<String?>(null)
         private set
-    private val modelsAsked = HashMap<Boolean, Long>()
+    private val modelsAsked = HashMap<String, Long>()
 
     /** The model picked for the new chat on screen, or null for the one set in Hermes. */
-    var pickedModel by mutableStateOf(rememberedPick(false))
+    var pickedModel by mutableStateOf(rememberedPick(""))
         private set
 
     /** The model and its place, as Hermes named them when the chat on screen was begun or opened. */
@@ -1188,10 +1231,21 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** The question whether models outside the PC may be used is on screen. */
     var cloudAsk by mutableStateOf(false)
 
-    private val cleanChat get() = chatKind == ChatKind.Clean
+    private fun modelSuffix(id: String) = when (id) {
+        "" -> "main"
+        CLEAN_PROFILE -> "clean"
+        else -> "profile_$id"
+    }
+
+    private fun selectAgent(profile: String) {
+        chatProfile = profile
+        if (profile !in modelLists) modelLists = modelLists + (profile to storedModels(own("models_" + modelSuffix(profile))))
+        pickedModel = rememberedPick(profile)
+        modelsError = null
+    }
 
     /** The models Hermes offers for the kind of chat on screen. */
-    val modelList: ModelList get() = modelLists[cleanChat] ?: ModelList(emptyList(), null)
+    val modelList: ModelList get() = modelLists[chatProfile] ?: ModelList(emptyList(), null)
 
     /** The model the chat on screen runs on, or the one a new chat will begin with. Null when it is not known. */
     val shownModel: ModelChoice?
@@ -1210,7 +1264,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
      * with Hermes, when it runs on the PC. Empty when nothing on the PC is picked: then the PC
      * chooses, the model Hermes uses or the first of its model servers that answers.
      */
-    val directPick: String get() = rememberedPick(false)?.takeIf { it.local == true }?.model.orEmpty()
+    val directPick: String get() = rememberedPick("")?.takeIf { it.local == true }?.model.orEmpty()
 
     /** A model can be picked as long as the chat has not begun. */
     val modelOpen: Boolean get() = chatKind != ChatKind.Raw && sessionId == null
@@ -1276,44 +1330,46 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Asks Hermes which models it offers. The answer is kept, so that the next start of the app knows it at once. */
     fun loadModels(force: Boolean = false) {
         if (chatKind == ChatKind.Raw || !pairing.paired || !Link.state.value.online) return
-        val clean = cleanChat
+        val profile = chatProfile
         val now = SystemClock.elapsedRealtime()
-        if (modelsLoading || (!force && now - (modelsAsked[clean] ?: -600_000L) < 120_000)) return
-        modelsAsked[clean] = now
-        modelsLoading = true
+        if (profile in pendingModels || (!force && now - (modelsAsked[profile] ?: -600_000L) < 120_000)) return
+        modelsAsked[profile] = now
+        pendingModels[profile] = now
         val pc = pcId
         viewModelScope.launch {
             try {
-                val ask = JSONObject().put("explicit_only", true)
-                if (clean) ask.put("profile", CLEAN_PROFILE)
-                val options = Link.call("model.options", ask, 60)
-                runCatching { Link.post("/caduceus/model/default", JSONObject().put("profile", if (clean) CLEAN_PROFILE else "")) }.getOrNull()?.let {
-                    options.put("default_model", it.str("model")).put("default_local", it.optBoolean("local"))
+                val options = Link.call("model.options", JSONObject().put("explicit_only", true).forAgent(profile), 60)
+                // Older PC bridges only support these two scopes on the supplemental endpoint.
+                if (profile.isEmpty() || profile == CLEAN_PROFILE) {
+                    runCatching { Link.post("/caduceus/model/default", JSONObject().put("profile", profile)) }.getOrNull()?.let {
+                        options.put("default_model", it.str("model")).put("default_local", it.optBoolean("local"))
+                    }
                 }
                 val kept = keepModels(options)
-                if (pc == pcId) { // an answer of the PC that was left in the meantime says nothing about this one
-                    prefs.edit().putString(own(if (clean) "models_clean" else "models_main"), kept.toString()).apply()
-                    modelLists = modelLists + (clean to readModels(kept))
-                    modelsError = null
-                    // A model picked earlier that Hermes no longer offers is not used.
-                    if (cleanChat == clean && sessionId == null) pickedModel = rememberedPick(clean)
+                if (pc == pcId && modelsAsked[profile] == now) {
+                    prefs.edit().putString(own("models_" + modelSuffix(profile)), kept.toString()).apply()
+                    modelLists = modelLists + (profile to readModels(kept))
+                    if (chatProfile == profile) {
+                        modelsError = null
+                        if (sessionId == null) pickedModel = rememberedPick(profile)
+                    }
                 }
             } catch (e: Exception) {
-                if (pc == pcId) {
-                    modelsError = e.message
-                    modelsAsked.remove(clean)
+                if (pc == pcId && modelsAsked[profile] == now) {
+                    if (profile == chatProfile) modelsError = e.message
+                    modelsAsked.remove(profile)
                 }
+            } finally {
+                if (pc == pcId && pendingModels[profile] == now) pendingModels.remove(profile)
             }
-            modelsLoading = false
         }
     }
 
-    private fun pickKey(clean: Boolean) = own(if (clean) "model_pick_clean" else "model_pick_main")
+    private fun pickKey(profile: String) = own("model_pick_" + modelSuffix(profile))
 
-    /** The model remembered for new chats of one kind, if Hermes still offers it and it may be used. */
-    private fun rememberedPick(clean: Boolean): ModelChoice? {
-        val j = runCatching { JSONObject(prefs.getString(pickKey(clean), "") ?: "") }.getOrNull() ?: return null
-        val found = modelLists[clean]?.all.orEmpty().firstOrNull { it.model == j.str("model") && it.provider == j.str("provider") } ?: return null
+    private fun rememberedPick(profile: String): ModelChoice? {
+        val j = runCatching { JSONObject(prefs.getString(pickKey(profile), "") ?: "") }.getOrNull() ?: return null
+        val found = modelLists[profile]?.all.orEmpty().firstOrNull { it.model == j.str("model") && it.provider == j.str("provider") } ?: return null
         return if (found.local == true || cloudModels) found else null
     }
 
@@ -1325,7 +1381,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             return
         }
         pickedModel = choice
-        val key = pickKey(cleanChat)
+        val key = pickKey(chatProfile)
         if (choice == null) prefs.edit().remove(key).apply()
         else prefs.edit().putString(key, JSONObject().put("model", choice.model).put("provider", choice.provider).toString()).apply()
         if (shownModel?.local != false) wakeModel()
@@ -1403,7 +1459,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }.filter { it.id.isNotEmpty() }
 
     /** Sends the conversation so far to the model alone. [note] is put in front of the newest message, unseen. */
-    private fun sendRaw(sid: String, note: String?) {
+    private fun sendRaw(sid: String, note: String?, audioId: String) {
         val messages = JSONArray()
         val newest = items.indexOfLast { it is UserItem }
         for ((k, it) in items.withIndex()) {
@@ -1417,7 +1473,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         val run = "raw" + (++rawRuns)
         rawRun = run
-        Link.rawChat(sid, run, thinking, directPick, messages)
+        Link.rawChat(sid, run, thinking, directPick, messages, audioId)
         saveRaw()
     }
 
@@ -1655,13 +1711,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     // each PC are noted, across a restart of the app, until a message is sent to them.
     private fun warmNotes(key: String = own("warmed_chats")): Set<String> = prefs.getStringSet(key, emptySet())?.toSet() ?: emptySet()
 
-    private fun noteWarm(sid: String, clean: Boolean) =
-        prefs.edit().putStringSet(own("warmed_chats"), warmNotes() + ((if (clean) "clean:" else "") + sid)).apply()
+    private fun noteWarm(sid: String, profile: String) =
+        prefs.edit().putStringSet(own("warmed_chats"), warmNotes() + ((if (profile.isNotEmpty()) "$profile:" else "") + sid)).apply()
 
     /** A real message goes to the chat: from now on it is a chat like any other. */
     private fun forgetWarm(sid: String, key: String = own("warmed_chats")) {
         val all = warmNotes(key)
-        val left = all.filter { it.removePrefix("clean:") != sid }.toSet()
+        val left = all.filter { it.substringAfter(":") != sid }.toSet()
         if (left.size != all.size) prefs.edit().putStringSet(key, left).apply()
     }
 
@@ -1676,24 +1732,26 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private fun eraseUnusedWarm(keep: String? = sessionId) {
         if (erasingWarm) return
         val key = own("warmed_chats")
-        val left = warmNotes(key).filter { it.removePrefix("clean:") != keep }
+        val pc = pcId
+        val left = warmNotes(key).filter { it.substringAfter(":") != keep }
         if (left.isEmpty()) return
         erasingWarm = true
         viewModelScope.launch {
             undoing?.join() // the throwaway message may still be on its way out
             for (note in left) {
-                val clean = note.startsWith("clean:")
-                val sid = note.removePrefix("clean:")
+                if (pc != pcId) break
+                val profile = note.substringBefore(":", "")
+                val sid = note.substringAfter(":")
                 if (sid == sessionId) continue // the chat was taken up again meanwhile
                 val done = runCatching {
-                    val ask = JSONObject().put("session_id", sid).also { if (clean) it.put("profile", CLEAN_PROFILE) }
+                    val ask = JSONObject().put("session_id", sid).forAgent(profile)
                     val r = Link.call("session.resume", ask, 180)
                     val messages = r.optJSONArray("messages") ?: JSONArray()
                     val empty = (0 until messages.length()).none { i ->
                         val m = messages.optJSONObject(i)
                         m != null && m.str("role") == "user" && !contentText(m.opt("content")).contains(WARM_UP)
                     }
-                    if (empty && !r.optBoolean("running")) mutateChat(sid, clean, "delete", JSONObject())
+                    if (pc == pcId && empty && !r.optBoolean("running")) mutateChat(sid, profile, "delete", JSONObject())
                     else vlog("a readied chat holds messages and stays")
                 }.onFailure { vlog("a readied chat was not erased: " + it.message.orEmpty().take(120)) }.isSuccess
                 // A chat Hermes no longer knows is refused every time: it is tried at the next occasion once more, and then given up.
@@ -1710,6 +1768,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private fun warmUp() {
         if (chatKind == ChatKind.Raw) return // the model alone has no instructions to read first
         if (!prepareChats || sessionId != null || warming) return
+        val epoch = chatEpoch
         warming = true
         val done = kotlinx.coroutines.CompletableDeferred<Unit>()
         warmed = done
@@ -1717,10 +1776,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         undoing = viewModelScope.launch {
             earlier?.join()
             runCatching {
+                if (epoch != chatEpoch) return@runCatching
                 val sid = ensureSession()
                 val text = WARM_UP
                 warmedSession = sid
-                if (!temporary) noteWarm(sid, chatKind == ChatKind.Clean)
+                if (!temporary) noteWarm(sid, chatProfile)
                 hermes("prompt.submit", JSONObject().put("session_id", sid).put("text", text).put("submission_id", UUID.randomUUID().toString()), 60)
                 kotlinx.coroutines.withTimeoutOrNull(90_000) { done.await() }
                 val gone = removeNewest(sid, text)
@@ -1861,7 +1921,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             runCatching { Link.forget() }
             // What the app kept for that PC goes with it. Chats with the model alone are kept: they live on the phone.
             val e = prefs.edit()
-            for (name in listOf("models_main", "models_clean", "model_pick_main", "model_pick_clean", "temp_chats", "local_speakers", "voice_lock", "synthesis_mode", "fast_stt", "realtime", "stt_language")) e.remove(own(name, gone))
+            for (name in listOf("models_main", "models_clean", "model_pick_main", "model_pick_clean", "temp_chats", "local_speakers", "voice_lock", "synthesis_mode", "fast_stt", "realtime", "realtime1", "stt_language")) e.remove(own(name, gone))
             e.apply()
             if (gone.isNotEmpty()) runCatching { File(ctx.filesDir, "media-$gone").deleteRecursively() }
             Pcs.save(ctx, rest)
@@ -1891,13 +1951,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         voiceLock = prefs.getBoolean(own("voice_lock"), false)
         fastRecognitionAvailable = false
         realtimeAvailable = false
+        fishAvailable = false
+        fishVoice = prefs.getBoolean(own("realtime1"), false)
         realtime = prefs.getBoolean(own("realtime"), false)
         fastRecognition = prefs.getBoolean(own("fast_stt"), false)
         speechLanguage = prefs.getString(own("stt_language"), "").orEmpty()
-        modelLists = mapOf(false to storedModels(own("models_main")), true to storedModels(own("models_clean")))
+        modelLists = mapOf("" to storedModels(own("models_main")), CLEAN_PROFILE to storedModels(own("models_clean")))
+        pendingModels.clear()
         modelsAsked.clear()
         modelsError = null
-        pickedModel = rememberedPick(cleanChat)
+        pickedModel = rememberedPick(chatProfile)
         modelWaking = false
         wakeAsked = 0L
         wakeFor = ""
@@ -1925,6 +1988,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             pcId = id
             pairing = Link.use(Pcs.dir(ctx, id))
             wasOnline = false
+            listVersion++
+            rosterVersion++
+            agents = initialAgents()
+            chatProfile = ""
+            unavailableAgents = emptySet()
             sessions = emptyList()
             sessionsError = null
             readPcState()
@@ -1980,9 +2048,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun onOnline() {
+        discoverAgents()
         timed = false // the connection broke under an answer: its pieces no longer come in as they are written
         eraseTempChats()
         eraseUnusedWarm()
+        if (fishVoice) loadVoice()
         loadModels()
         learnDesktopVersion()
         // A new connection knows nothing about the chat that was open, so open it again.
@@ -2004,7 +2074,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
      * for by voice all belong to the chat that is left, and are forgotten here.
      */
     private fun leaveChat() {
+        if (fishTalk) endTalk()
         chatEpoch++
+        loading = false
         dropSuggestions()
         if (chatKind == ChatKind.Raw) sessionId?.let { Link.rawStop(it) } // nobody is waiting for that answer any more
         carry = ""
@@ -2030,7 +2102,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun newChat(kind: ChatKind = ChatKind.Hermes, temporary: Boolean = false) {
+    fun newChat(kind: ChatKind = ChatKind.Hermes, temporary: Boolean = false, profile: String = "") {
         stopSpeaking()
         leaveChat()
         newChats++
@@ -2039,9 +2111,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         // Hermes knows goes into it, and nothing said in it becomes a note.
         chatKind = if (temporary && kind == ChatKind.Hermes) ChatKind.Clean else kind
         this.temporary = temporary
+        selectAgent(when (chatKind) {
+            ChatKind.Clean -> CLEAN_PROFILE
+            ChatKind.Raw -> ""
+            ChatKind.Hermes -> profile
+        })
+        loading = false
         sessionId = null
         chatModelIs = null
-        pickedModel = rememberedPick(cleanChat)
+        pickedModel = rememberedPick(chatProfile)
         generation = null
         revision = null
         thinking = prefs.getString("thinking", "") ?: ""
@@ -2100,7 +2178,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val gone = runCatching {
                     // An answer still being written is stopped first: nobody waits for it.
                     runCatching { Link.call("session.interrupt", JSONObject().put("session_id", sid).put("profile", CLEAN_PROFILE), 20) }
-                    mutateChat(sid, true, "delete", JSONObject())
+                    mutateChat(sid, CLEAN_PROFILE, "delete", JSONObject())
                     if (paths.isNotEmpty()) Link.forgetFiles(paths)
                 }.onFailure { vlog("a temporary chat was not erased: " + it.message.orEmpty().take(120)) }.isSuccess
                 val now = tempChats(key)
@@ -2120,8 +2198,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
      * for somebody who knows its present counts, and tells them when the chat is taken up. The
      * messages are not needed for that.
      */
-    private suspend fun mutateChat(id: String, clean: Boolean, operation: String, payload: JSONObject) {
-        fun ask(id: String) = JSONObject().put("session_id", id).also { if (clean) it.put("profile", CLEAN_PROFILE) }
+    private suspend fun mutateChat(id: String, profile: String, operation: String, payload: JSONObject) {
+        fun ask(id: String) = JSONObject().put("session_id", id).forAgent(profile)
         val taken = Link.call("session.resume", ask(id).put("omit_messages", true), 180)
         val live = taken.str("session_id").ifEmpty { id }
         var rev = taken.optLong("revision")
@@ -2149,7 +2227,23 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun sessionRows(reply: JSONObject?, profile: String): List<SessionRow> {
+        val list = reply?.optJSONArray("sessions") ?: return emptyList()
+        return (0 until list.length()).mapNotNull { i ->
+            val it = list.optJSONObject(i) ?: return@mapNotNull null
+            val id = it.str("id").ifBlank { it.str("session_id") }
+            if (id.isBlank() || it.optBoolean("hidden") || it.optBoolean("archived")) return@mapNotNull null
+            SessionRow(
+                id, cleanTitle(it.str("title")), cleanTitle(it.str("preview")),
+                it.optDouble("last_active_at", it.optDouble("started_at", 0.0)),
+                it.optInt("message_count"), it.optBoolean("running"), agentKind(profile), profile,
+            )
+        }
+    }
+
     fun loadSessions() {
+        val version = ++listVersion
+        val rosterRequest = ++rosterVersion
         sessionsLoading = true
         sessionsError = null
         eraseTempChats()
@@ -2157,46 +2251,46 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val pc = pcId
         viewModelScope.launch {
             try {
-                // Hermes keeps two lists: chats that are open somewhere right now, and chats put away.
-                val open = runCatching { Link.call("session.list", JSONObject().put("limit", 100).put("picker", true)) }.getOrNull()
-                val stored = Link.call("session.list", JSONObject().put("scope", "stored").put("limit", 100).put("picker", true))
-                val rows = ArrayList<JSONObject>()
-                for (list in listOf(open?.optJSONArray("sessions"), stored.optJSONArray("sessions"))) {
-                    if (list != null) for (k in 0 until list.length()) list.optJSONObject(k)?.let { rows += it }
-                }
-                fun row(it: JSONObject, kind: ChatKind) = SessionRow(
-                    id = it.str("id").ifEmpty { it.str("session_id") },
-                    title = cleanTitle(it.str("title")),
-                    preview = cleanTitle(it.str("preview")),
-                    lastActive = it.optDouble("last_active_at", it.optDouble("started_at", 0.0)),
-                    messages = it.optInt("message_count"),
-                    running = it.optBoolean("running"),
-                    kind = kind,
-                )
-                // The chats of the clean profile are kept apart on the PC. A PC without that profile simply has none.
-                val clean = ArrayList<JSONObject>()
-                for (scope in listOf(null, "stored")) {
-                    val ask = JSONObject().put("limit", 100).put("picker", true).put("profile", CLEAN_PROFILE)
-                    if (scope != null) ask.put("scope", scope)
-                    runCatching { Link.call("session.list", ask) }.getOrNull()?.optJSONArray("sessions")?.let { list ->
-                        for (k in 0 until list.length()) list.optJSONObject(k)?.let { clean += it }
+                val profiles = roster(pc, rosterRequest)
+                if (pcId != pc || version != listVersion) return@launch
+                val groups = profiles.map { agent -> async {
+                    val results = listOf(false, true).map { stored ->
+                        val ask = JSONObject().put("limit", 100).put("picker", true).forAgent(agent.id)
+                        if (stored) ask.put("scope", "stored")
+                        runCatching { Link.call("session.list", ask, 30) }
                     }
+                    val entries = results.flatMap { sessionRows(it.getOrNull(), agent.id) }
+                    agent.id to (if (results.all { it.isFailure }) null else entries)
+                } }.awaitAll()
+                if (pcId != pc || version != listVersion) return@launch
+                unavailableAgents = groups.filter { it.second == null }.map { it.first }.toSet()
+                val rows = groups.flatMap { it.second.orEmpty() }
+                    .filter { it.id !in temp }.distinctBy { it.key }
+                // Compare with the last count seen on this phone. First sync never invents unread chats.
+                val edit = prefs.edit()
+                val oldPins = rows.filter { it.profile == CLEAN_PROFILE && it.id in pinned }
+                if (oldPins.isNotEmpty()) {
+                    pinned = (pinned - oldPins.map { it.id }.toSet()) + oldPins.map { it.key }
+                    edit.putStringSet(own("pinned"), pinned)
                 }
-                val ours = rows.map { it.str("id").ifEmpty { it.str("session_id") } }.toSet()
-                if (pc != pcId) return@launch // the app went over to another PC while this one answered
-                sessions = ordered(
-                    (rows.map { row(it, ChatKind.Hermes) } + clean.map { row(it, ChatKind.Clean) }.filter { it.id !in ours } + rawRows())
-                        .filter { it.id.isNotEmpty() && it.id !in temp }.distinctBy { it.id },
-                )
+                val marked = rows.map { row ->
+                    val key = own("seen:" + row.key)
+                    val current = row.id == sessionId && row.profile == chatProfile && Background.foreground && !busy
+                    val seen = prefs.getInt(key, -1)
+                    if (current || seen < 0 || seen > row.messages) edit.putInt(key, row.messages)
+                    row.copy(unread = !current && seen >= 0 && row.messages > seen)
+                }
+                edit.apply()
+                sessions = ordered(marked + rawRows())
+                if (groups.all { it.second == null } && sessions.isEmpty()) sessionsError = tr("Could not reach Hermes")
             } catch (e: Exception) {
-                if (pc != pcId) return@launch
-                sessionsError = e.message
-                rawRows().takeIf { it.isNotEmpty() }?.let { // the chats kept on the phone need no connection
-                    sessions = ordered(it)
-                    sessionsError = null
+                if (pcId == pc && version == listVersion) {
+                    sessionsError = e.message
+                    sessions = rawRows()
                 }
+            } finally {
+                if (pcId == pc && version == listVersion) sessionsLoading = false
             }
-            sessionsLoading = false
         }
     }
 
@@ -2212,15 +2306,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     File(rawFolder(), row.id + ".json").delete()
                 } else {
                     mutateChat(
-                        row.id, row.kind == ChatKind.Clean, if (forGood) "delete" else "archive",
+                        row.id, row.profile, if (forGood) "delete" else "archive",
                         if (forGood) JSONObject() else JSONObject().put("archived", true),
                     )
                 }
                 Background.done(row.id)
                 Background.clear(row.id)
-                if (row.id in pinned) togglePin(row.id)
-                sessions = sessions.filter { it.id != row.id }
-                if (row.id == sessionId) newChat(row.kind) // the chat on screen is gone: a new one of its kind takes its place
+                prefs.edit().remove(own("seen:" + row.key)).apply()
+                if (row.key in pinned) togglePin(row.key)
+                sessions = sessions.filter { it.key != row.key }
+                if (row.id == sessionId && chatProfile == row.profile) newChat(row.kind, profile = row.profile) // the chat on screen is gone: a new one of its kind takes its place
             } catch (e: Exception) {
                 android.widget.Toast.makeText(ctx, tr("The chat was not removed: %s", e.message), android.widget.Toast.LENGTH_LONG).show()
             }
@@ -2259,7 +2354,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         stopSpeaking()
         leaveChat()
-        chatKind = if (id.startsWith("raw-")) ChatKind.Raw else ChatKind.Hermes
+        val profile = sessions.firstOrNull { it.id == id }?.profile ?: prefs.getString(own("agent:$id"), "").orEmpty()
+        selectAgent(profile)
+        chatKind = if (id.startsWith("raw-")) ChatKind.Raw else agentKind(profile)
+        sessionId = null
+        chatModelIs = null
+        loadModels()
         temporary = false
         items.clear()
         pendingImages.clear()
@@ -2274,6 +2374,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         stopSpeaking()
         leaveChat()
         chatKind = row.kind
+        selectAgent(row.profile)
+        sessionId = null
+        generation = null
+        revision = null
+        busy = false
+        loadModels()
         temporary = false
         chatModelIs = null
         items.clear()
@@ -2282,7 +2388,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         eraseTempChats()
         eraseUnusedWarm(keep = row.id)
         title = row.title.ifEmpty { row.preview }
-        viewModelScope.launch { resume(row.id, quiet = false) }
+        viewModelScope.launch {
+            val epoch = chatEpoch
+            resume(row.id, quiet = false)
+            if (epoch == chatEpoch && sessionId != null) {
+                prefs.edit().putInt(own("seen:" + row.key), row.messages).apply()
+                sessions = sessions.map { if (it.key == row.key) it.copy(unread = false) else it }
+            }
+        }
     }
 
     private suspend fun resume(id: String, quiet: Boolean) {
@@ -2290,13 +2403,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             if (!quiet) loadRaw(id)
             return
         }
+        val opening = chatEpoch
         if (!quiet) loading = true
         val wasWaiting = busy && sessionId == id
         try {
             val ask = JSONObject().put("session_id", id)
-            if (chatKind == ChatKind.Clean) ask.put("profile", CLEAN_PROFILE)
-            val r = hermes("session.resume", ask, 180)
+            val r = Link.call("session.resume", ask.forAgent(chatProfile), 180)
+            if (opening != chatEpoch) return
             sessionId = r.str("session_id").ifEmpty { id }
+            prefs.edit().putString(own("agent:$sessionId"), chatProfile).apply()
             noteChatModel(r.optJSONObject("info"))
             if (!r.isNull("execution_generation")) generation = r.optLong("execution_generation")
             if (!r.isNull("revision")) revision = r.optLong("revision")
@@ -2317,7 +2432,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             val sid = sessionId
             if (sid != null) {
                 when {
-                    busy -> Background.watch(sid, title)
+                    busy -> Background.watch(sid, title, chatProfile)
                     // The answer was finished while the link was down: say so if nobody is looking.
                     wasWaiting -> Background.finished(sid, (items.lastOrNull { it is AssistantItem } as AssistantItem?)?.text.orEmpty())
                     else -> Background.done(sid)
@@ -2326,6 +2441,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             }
             fetchHistoryMedia()
         } catch (e: Exception) {
+            if (opening != chatEpoch) return
             if (!quiet) {
                 items += NoticeItem(key(), tr("Could not open this chat: %s", e.message))
             }
@@ -2412,6 +2528,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             sessionId = sid
             return sid
         }
+        val creating = chatEpoch
+        val owner = chatProfile
         val create = JSONObject().put("request_id", UUID.randomUUID().toString()).put("source", "gui").put("yolo", autoApprove)
         if (chatKind == ChatKind.Clean) {
             if (cleanProfileMissing()) throw LinkException(tr(NO_CLEAN_PROFILE))
@@ -2420,8 +2538,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (temporary) create.put("hidden", true) // in no list of chats, on the phone or on the PC
         if (thinking.isNotEmpty()) create.put("reasoning", thinking)
         pickedModel?.let { create.put("model", it.model).put("provider", it.provider) }
-        val r = hermes("session.create", create)
+        if (creating != chatEpoch) throw CancellationException("Chat changed")
+        val r = Link.call("session.create", create.forAgent(owner))
         val sid = r.getString("session_id")
+        if (creating != chatEpoch) throw CancellationException("Chat changed")
+        prefs.edit().putString(own("agent:$sid"), owner).apply()
         noteChatModel(r.optJSONObject("info"))
         if (temporary) rememberTemp(sid)
         sessionId = sid
@@ -2434,7 +2555,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         return sid
     }
 
-    fun send(input: String, voice: Boolean = false) {
+    fun send(input: String, voice: Boolean = false, audioId: String = "") {
         val text = input.trim()
         val images = pendingImages.toList()
         val files = pendingFiles.toList()
@@ -2497,7 +2618,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         val epoch = chatEpoch
         val meant = sessionId
-        val profile = if (chatKind == ChatKind.Clean) CLEAN_PROFILE else ""
+        val profile = chatProfile
+        val dispatchPc = pcId
         val temp = temporary
         viewModelScope.launch {
             var moved = false
@@ -2507,24 +2629,24 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 // chat meanwhile. What was said belongs to the chat it was said in, never to the one
                 // that happens to be open now.
                 moved = epoch != chatEpoch
-                if (moved && meant == null) return@launch // it was meant for a new chat that was never begun
+                if (dispatchPc != pcId || (moved && meant == null)) return@launch // it was meant for a new chat that was never begun
                 val sid = if (moved) meant!! else ensureSession()
                 if (sid.startsWith("raw-")) {
                     if (!moved) {
                         // The answer arrives over a connection of this app alone. Android stops an
                         // app that is not on screen, and the answer broke off when the screen went
                         // dark. Watching the chat keeps the app alive until the answer is complete.
-                        Background.watch(sid, title)
-                        sendRaw(sid, note) // a chat with the model alone that was left is not carried on behind the user's back
+                        Background.watch(sid, title, chatProfile)
+                        sendRaw(sid, note, audioId)
                     }
                     return@launch
                 }
                 if (moved) vlog("the chat was changed meanwhile: the message goes to the chat it was said in")
-                Background.watch(sid, if (moved) text.take(60) else title)
+                Background.watch(sid, if (moved) text.take(60) else title, profile)
                 val attachments = JSONArray()
                 val kept = ArrayList<String>() // where on the PC the pictures and files of this message lie
                 for (f in images) {
-                    val a = Link.attach(sid, f)
+                    val a = Link.attach(sid, f, profile)
                     attachments.put(JSONObject().put("path", a.getString("path")).put("mime", a.str("mime", "image/jpeg")))
                     kept += a.getString("path")
                 }
@@ -2550,7 +2672,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     .put("submission_id", UUID.randomUUID().toString())
                 if (attachments.length() > 0) params.put("attachments", attachments)
                 forgetWarm(sid)
-                val admission = hermes("prompt.submit", params, 120).str("admission_id")
+                if (dispatchPc != pcId) return@launch
+                val admission = Link.call("prompt.submit", params.forAgent(profile), 120).str("admission_id")
+                moved = epoch != chatEpoch
                 if (moved) return@launch // the rest is bookkeeping for the chat on screen
                 if (warmedSession == sid && text.isNotBlank()) {
                     // Hermes named the chat after the throwaway message. Name it after the real first one.
@@ -2970,7 +3094,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun fetchHistoryMedia() {
         items.filterIsInstance<AssistantItem>().takeLast(20).forEach { fetchMedia(it) }
-        items.filterIsInstance<UserItem>().filter { it.remote.isNotEmpty() }.takeLast(10).forEach { fetchSent(it) }
     }
 
     /** Brings one picture from the PC into the cache, or returns the copy already there. */
@@ -3010,20 +3133,20 @@ class AppModel(app: Application) : AndroidViewModel(app) {
      * Hermes often corrects a picture and saves it under the same name, so what a new answer names
      * is fetched again, and the copy kept from before is only the fallback.
      *
-     * [clean] says the chat belongs to Hermes's profile for clean chats. Hermes keeps the chats of
+     * [profile] identifies the owner of the chat. Hermes keeps the chats of
      * each profile apart and finds such a chat only under the name of its profile.
      */
-    private suspend fun fetchPicture(path: String, sid: String, clean: Boolean, fresh: Boolean = false): File? {
+    private suspend fun fetchPicture(path: String, sid: String, profile: String, fresh: Boolean = false): File? {
         val dir = kept("media")
         val name = path.substringAfterLast('/').substringAfterLast('\\')
-        val dest = File(dir, "${path.hashCode().toUInt()}-$name")
+        val dest = File(dir, "${(profile + path).hashCode().toUInt()}-$name")
         if (dest.exists() && !fresh) return dest
         val incoming = File(dest.path + ".new")
         val ask = "/api/fs/download?path=${enc(path)}"
-        val chat = "&session_id=${enc(sid)}" + if (clean) "&profile=$CLEAN_PROFILE" else ""
+        val chat = "&session_id=${enc(sid)}" + if (profile.isNotEmpty()) "&profile=${enc(profile)}" else ""
         var tried = runCatching { Link.getFile(ask + chat, incoming) }
         var got = tried.isSuccess && incoming.length() > 0
-        if (!got && clean) {
+        if (!got && profile == CLEAN_PROFILE) {
             // A PC program from before 0.1.12 cannot name the profile to Hermes. Asked without the
             // chat, Hermes still hands out a file that the answer names by its full path.
             incoming.delete()
@@ -3044,28 +3167,46 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Files an answer names that the PC does not have. */
     private val absent = HashSet<String>()
 
-    private fun fetchSent(item: UserItem) {
+    private val loadingSent = mutableSetOf<String>()
+
+    fun fetchSent(item: UserItem) {
         val sid = sessionId ?: return
-        val clean = chatKind == ChatKind.Clean
+        val profile = chatProfile
+        val epoch = chatEpoch
+        if (item.imagesFetched || !loadingSent.add(item.key)) return
         viewModelScope.launch {
-            val files = item.remote.mapNotNull { fetchPicture(it, sid, clean) }
-            val i = items.indexOfFirst { it.key == item.key }
-            if (i >= 0 && files.isNotEmpty()) (items[i] as? UserItem)?.let { items[i] = it.copy(images = files) }
+            try {
+                val files = mutableListOf<File>()
+                val missing = mutableListOf<SentFile>()
+                for (path in item.remote) {
+                    if (epoch != chatEpoch || sid != sessionId) return@launch
+                    val picture = fetchPicture(path, sid, profile)
+                    if (picture != null) files += picture
+                    else missing += SentFile(tr("%s (could not be fetched)", path.substringAfterLast('/').substringAfterLast('\\')))
+                }
+                if (epoch != chatEpoch || sid != sessionId) return@launch
+                val i = items.indexOfFirst { it.key == item.key }
+                (items.getOrNull(i) as? UserItem)?.let {
+                    items[i] = it.copy(images = files, imagesFetched = true, files = it.files + missing)
+                }
+            } finally {
+                loadingSent.remove(item.key)
+            }
         }
     }
 
     /** Fetches a file Hermes made from the PC, to be saved on the phone. [done] gets null when it could not be fetched. */
     fun fetchForSaving(file: RemoteFile, done: (File?) -> Unit) {
         val sid = sessionId
-        val clean = chatKind == ChatKind.Clean
-        viewModelScope.launch { done(if (sid == null) null else fetchPicture(file.path, sid, clean, fresh = true)) }
+        val profile = chatProfile
+        viewModelScope.launch { done(if (sid == null) null else fetchPicture(file.path, sid, profile, fresh = true)) }
     }
 
     private fun fetchMedia(item: AssistantItem, fresh: Boolean = false) {
         val paths = mediaPaths(item.text)
         val sid = sessionId
         if (paths.isEmpty() || sid == null) return
-        val clean = chatKind == ChatKind.Clean
+        val profile = chatProfile
         viewModelScope.launch {
             val pictures = ArrayList<File>()
             val audio = ArrayList<File>()
@@ -3096,7 +3237,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     downloads += RemoteFile(name, path)
                     continue
                 }
-                val got = if (web) fetchFromWeb(path) else fetchPicture(path, sid, clean, fresh)
+                val got = if (web) fetchFromWeb(path) else fetchPicture(path, sid, profile, fresh)
                 when {
                     got == null -> files += if (path in absent) tr("%s (there is no such file on the PC)", name) else tr("%s (could not be fetched)", name)
                     page -> pages += got
@@ -3411,7 +3552,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         // the sound too much for it, while the phone's own echo removal works well.
         val o = JSONObject().put("echo_off", true).put("echo_free", echoFree)
         if (fastRecognition || realtimeTalk) {
-            o.put("fast_stt", true).put("language", speechLanguage)
+            o.put("fast_stt", !fishTalk || fastRecognition).put("language", speechLanguage)
+            if (fishTalk) o.put("realtime1", true)
             if (realtimeTalk) o.put("realtime", true)
             if (turnGap == 800) o.put("phrase_gap_ms", 340)
         }
@@ -3439,6 +3581,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         talkOn = true
         realtimeTalk = realtime && !speakOnPhone
+        fishTalk = realtimeTalk && fishVoice && fishAvailable && chatKind == ChatKind.Raw
+        if (fishTalk) {
+            fishWarm = viewModelScope.launch {
+                runCatching { Link.post("/caduceus/realtime1/start", JSONObject()) }
+                    .onFailure { if (fishTalk) message = tr("Realtime1-Mini is unavailable. Local fallback will be tried.") }
+            }
+        }
         if (recording) items += NoticeItem(key(), tr("This conversation is being recorded for diagnosis. You can switch that off in the settings."))
         // What the phone's own voice plays cannot be measured the way Hermes's voice is, so with it
         // the microphone stays open only on a phone that was found clean before.
@@ -3500,6 +3649,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun endTalk() {
         if (!talkOn) return
         talkOn = false
+        if (fishTalk) {
+            fishTalk = false
+            fishWarm?.cancel()
+            fishWarm = null
+            val pc = pcId
+            viewModelScope.launch {
+                if (pcId == pc && !fishTalk) runCatching { Link.post("/caduceus/realtime1/stop", JSONObject()) }
+            }
+        }
         following?.cancel()
         deciding = false
         Link.listenStop()
@@ -3685,6 +3843,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             "wake" -> onWake(e)
             "suggest" -> onSuggest(e)
             "voice" -> if (talkOn) when (e.str("e")) {
+                "realtime1_fallback" -> message = tr("Realtime1-Mini is unavailable. Using the local chat model.")
                 "recognizer_error" -> {
                     endTalk()
                     message = tr("Fast recognition is unavailable. Check the PC or turn it off in Voice settings.")
@@ -3883,7 +4042,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         carry = lastSpoken
                         takeBack()
                     }
-                    val text = listOf(carry, e.str("text")).filter { it.isNotBlank() }.joinToString(" ")
+                    val audioId = if (fishTalk) e.str("audio_id") else ""
+                    val text = if (audioId.isNotBlank()) e.str("text") else listOf(carry, e.str("text")).filter { it.isNotBlank() }.joinToString(" ")
                     carry = ""
                     talkHeard = ""
                     if (text.isBlank()) {
@@ -3900,7 +4060,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         askedAt = System.currentTimeMillis()
                         talkPhase = Talk.Thinking
                         tellIfModelLoads()
-                        send(text, voice = true)
+                        send(text, voice = true, audioId = audioId)
                     }
                 }
             }
@@ -3955,6 +4115,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             synthesisModes = info?.optBoolean("synthesis_modes") == true
             fastRecognitionAvailable = info?.optBoolean("fast_stt") == true
             realtimeAvailable = info?.optBoolean("realtime") == true
+            fishAvailable = info?.optBoolean("realtime1") == true
             pcSpeakers = codes.associateWith { code ->
                 val names = info?.optJSONObject("profiles")?.optJSONArray(code)
                 List(names?.length() ?: 0) { names!!.getString(it) }

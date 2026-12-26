@@ -75,6 +75,7 @@ func TestVoiceIsChosenByLanguage(t *testing.T) {
 // A request for speech is never passed on to Hermes unless the phone asks at the path that says
 // its user allowed Hermes's voice.
 func TestSpeechIsNotPassedOnUnasked(t *testing.T) {
+	t.Setenv("CADUCEUS_OMNIVOICE", "") // This case simulates a PC without local voices.
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	p := &hermesProxy{voice: newVoiceBox(t.TempDir(), func() VoiceRef { return VoiceRef{On: true} }, log)}
 	ask := func(method, path string) (*httptest.ResponseRecorder, map[string]any) {

@@ -4,6 +4,7 @@ go 1.24
 
 require (
 	github.com/flynn/noise v1.1.0
+	github.com/gorilla/websocket v1.5.3
 	github.com/hashicorp/yamux v0.1.2
 	github.com/jchv/go-webview2 v0.0.0-20260205173254-56598839c808
 	github.com/mdp/qrterminal/v3 v3.2.0

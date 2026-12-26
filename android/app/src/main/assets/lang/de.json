@@ -1,4 +1,12 @@
 {
+  "All": "Alle",
+  "Expand": "Aufklappen",
+  "Collapse": "Einklappen",
+  "New chat with %s": "Neuer Chat mit %s",
+  "Agent unavailable": "Agent nicht verfügbar",
+  "No chats yet": "Noch keine Chats",
+  "Could not reach Hermes": "Hermes ist nicht erreichbar",
+  "Picture is too large": "Das Bild ist zu groß",
   "Confirm": "Bestätigen",
   "Sending answer…": "Antwort wird gesendet…",
   "Waiting for your answer": "Warte auf deine Antwort",

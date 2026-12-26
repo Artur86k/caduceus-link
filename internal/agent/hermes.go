@@ -341,13 +341,15 @@ type hermesProxy struct {
 	srv          *http.Server
 	client       *http.Transport
 	waker        waker
+	fish         *fishServer
 	voice        *voiceBox // the voice made on this PC, which answers requests for speech when it is on
 }
 
 func newHermesProxy(command string, log *slog.Logger) *hermesProxy {
 	p := &hermesProxy{
-		t:  &ticketer{command: command, log: log},
-		ln: &chanListener{conns: make(chan net.Conn), done: make(chan struct{})},
+		fish: newFishServer(),
+		t:    &ticketer{command: command, log: log},
+		ln:   &chanListener{conns: make(chan net.Conn), done: make(chan struct{})},
 		client: &http.Transport{
 			Proxy:               nil, // always straight to loopback
 			MaxIdleConnsPerHost: 8,
@@ -369,6 +371,9 @@ func (p *hermesProxy) serve(c net.Conn) {
 }
 
 func (p *hermesProxy) close() {
+	if p.fish != nil {
+		p.fish.close()
+	}
 	if p.voice != nil {
 		p.voice.stop()
 	}
@@ -388,11 +393,21 @@ func (p *hermesProxy) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "requests that carry an Origin header are refused", http.StatusForbidden)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/caduceus/realtime1/") {
+		p.handleFish(w, r)
+		return
+	}
 	if r.URL.Path == WakePath {
+		if p.fish != nil && r.Method == http.MethodPost {
+			p.fish.releaseIdle()
+		}
 		p.handleWake(w, r) // for the agent itself: load the model before the first question
 		return
 	}
 	if r.URL.Path == ModelChatPath {
+		if p.fish != nil && r.Method == http.MethodPost {
+			p.fish.releaseIdle()
+		}
 		p.handleModelChat(w, r) // a chat with the model alone: Hermes is not asked
 		return
 	}

@@ -703,7 +703,7 @@ func voiceState(dir string, ref agent.VoiceRef) map[string]any {
 	if omni {
 		dir = filepath.Join(os.Getenv("CADUCEUS_OMNIVOICE"), "omni-voices")
 	}
-	return map[string]any{"installed": python != "" && len(names) > 0, "on": ref.On, "folder": dir, "voices": byLang, "chosen": chosen, "omni": omni}
+	return map[string]any{"installed": python != "" && len(names) > 0, "on": ref.On, "folder": dir, "voices": byLang, "chosen": chosen, "omni": omni, "realtime1": omni && agent.Realtime1Installed()}
 }
 
 // handleVoiceSample speaks a sentence with one voice, so a voice can be chosen by ear.

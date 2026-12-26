@@ -22,7 +22,7 @@ import (
 )
 
 // Version of the link code inside the app.
-const Version = "0.1.19"
+const Version = "0.1.20"
 
 // maxQueued bounds the events waiting for the app. If the app stops reading, the oldest are dropped.
 const maxQueued = 50000
@@ -148,6 +148,8 @@ type request struct {
 	EchoOff   bool            `json:"echo_off"`
 	FastSTT   bool            `json:"fast_stt"`
 	Realtime  bool            `json:"realtime"`
+	Realtime1 bool            `json:"realtime1"`
+	AudioID   string          `json:"audio_id"`
 	Language  string          `json:"language"`
 	EchoFree  bool            `json:"echo_free"`
 	EchoDelay int             `json:"echo_delay_ms"`
@@ -328,7 +330,7 @@ func (b *Bridge) Handle(req []byte) []byte {
 		c.SetPhoneVoices(strings.Split(r.Text, ","))
 		return ok(map[string]string{"languages": r.Text})
 	case "raw_chat":
-		c.RawChat(r.SessionID, r.Code, r.Text, r.Name, r.Params)
+		c.RawAudioChat(r.SessionID, r.Code, r.Text, r.Name, r.Params, r.AudioID)
 		return ok(map[string]bool{"asked": true})
 	case "raw_stop":
 		c.RawStop(r.SessionID)
@@ -423,7 +425,7 @@ func (b *Bridge) Handle(req []byte) []byte {
 		return ok(nil)
 	case "listen_start":
 		c.ListenStart(core.ListenOptions{PhraseGapMs: r.PhraseGap, TurnGapMs: r.TurnGap,
-			FastSTT: r.FastSTT, Language: r.Language, Realtime: r.Realtime,
+			FastSTT: r.FastSTT, Language: r.Language, Realtime: r.Realtime, Realtime1: r.Realtime1,
 			EchoFree: r.EchoFree, EchoOff: r.EchoOff, EchoDelayMs: r.EchoDelay, EchoTailMs: r.EchoTail, CaptureDir: r.Capture})
 		return ok(map[string]any{"rate": core.ListenRate, "echo_canceller": aec.Available && !r.EchoOff})
 	case "listen_stop":

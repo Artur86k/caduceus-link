@@ -211,7 +211,13 @@ object Link {
     }
 
     /** Sends a picture to a session. Returns Hermes's description of it, with "path" and "mime". */
-    suspend fun attach(sessionId: String, file: File): JSONObject =
+    suspend fun attach(sessionId: String, file: File, profile: String): JSONObject =
+        if (profile.isNotEmpty()) withContext(Dispatchers.IO) {
+            if (file.length() > 25L * 1024 * 1024) throw LinkException(tr("Picture is too large"))
+            val data = android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
+            call("image.attach_bytes", JSONObject().put("session_id", sessionId)
+                .put("filename", file.name).put("content_base64", data).forAgent(profile), 120)
+        } else
         ask(JSONObject().put("op", "attach").put("session_id", sessionId).put("file", file.absolutePath).put("name", file.name)) as JSONObject
 
     /**
@@ -274,8 +280,8 @@ object Link {
     }
 
     /** Sends a whole conversation to the model alone. The answer comes as the same events as an answer of Hermes. */
-    fun rawChat(session: String, run: String, effort: String, model: String, messages: JSONArray) =
-        lane(JSONObject().put("op", "raw_chat").put("session_id", session).put("code", run).put("text", effort).put("name", model).put("params", messages))
+    fun rawChat(session: String, run: String, effort: String, model: String, messages: JSONArray, audioId: String = "") =
+        lane(JSONObject().put("op", "raw_chat").put("session_id", session).put("code", run).put("text", effort).put("name", model).put("params", messages).put("audio_id", audioId))
 
     fun rawStop(session: String) = lane(JSONObject().put("op", "raw_stop").put("session_id", session))
 

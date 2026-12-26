@@ -33,6 +33,11 @@ const rawChatPath = "/caduceus/model/chat"
 // effort says how hard the model is to think ("none", "low", "medium", "high"); "" leaves it to the model.
 // model is the model picked in the app, or "": the PC takes it when it runs there, and chooses itself otherwise.
 func (c *Core) RawChat(session, run, effort, model string, messages json.RawMessage) {
+	c.RawAudioChat(session, run, effort, model, messages, "")
+}
+
+func (c *Core) RawAudioChat(session, run, effort, model string, messages json.RawMessage, audioID string) {
+	turn := c.takeSpokenTurn(audioID)
 	ctx, cancel := context.WithCancel(context.Background())
 	c.mu.Lock()
 	if c.raw == nil {
@@ -53,7 +58,15 @@ func (c *Core) RawChat(session, run, effort, model string, messages json.RawMess
 	go func() {
 		defer cancel()
 		event("message.start", map[string]any{})
-		text, tokens, err := c.rawStream(ctx, sp, effort, model, messages, func(kind, piece string) { event(kind, map[string]any{"text": piece}) })
+		piece := func(kind, piece string) { event(kind, map[string]any{"text": piece}) }
+		var text string
+		var tokens int
+		var err error
+		if audioID != "" {
+			text, tokens, err = c.spokenChat(ctx, sp, turn, effort, model, messages, piece)
+		} else {
+			text, tokens, err = c.rawStream(ctx, sp, effort, model, messages, piece)
+		}
 		stopped := ctx.Err() != nil
 		payload := map[string]any{"text": text, "interrupted": stopped}
 		if tokens > 0 {

@@ -1,4 +1,12 @@
 {
+  "All": "Все",
+  "Expand": "Развернуть",
+  "Collapse": "Свернуть",
+  "New chat with %s": "Новый чат с %s",
+  "Agent unavailable": "Агент недоступен",
+  "No chats yet": "Пока нет чатов",
+  "Could not reach Hermes": "Не удалось подключиться к Hermes",
+  "Picture is too large": "Изображение слишком большое",
   "Confirm": "Подтвердить",
   "Sending answer…": "Отправка ответа…",
   "Waiting for your answer": "Жду вашего ответа",

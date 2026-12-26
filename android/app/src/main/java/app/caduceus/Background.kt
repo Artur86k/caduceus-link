@@ -43,7 +43,7 @@ object Background {
     const val CHANNEL_ASKS = "asks"
     const val WORKING_ID = 1
 
-    private class Watch(var title: String)
+    private class Watch(var title: String, val profile: String)
 
     private lateinit var app: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -127,9 +127,9 @@ object Background {
     // ---- the watch list ----
 
     /** Hermes started working on something in this chat. */
-    fun watch(session: String, title: String) {
+    fun watch(session: String, title: String, profile: String = "") {
         if (!enabled) return
-        val w = watched.getOrPut(session) { Watch(title) }
+        val w = watched.getOrPut(session) { Watch(title, profile) }
         if (title.isNotBlank()) w.title = title
         refreshService()
     }
@@ -207,7 +207,7 @@ object Background {
                 continue
             }
             scope.launch {
-                val r = runCatching { Link.call("session.resume", JSONObject().put("session_id", session), 180) }.getOrNull() ?: return@launch
+                val r = runCatching { Link.call("session.resume", JSONObject().put("session_id", session).forAgent(watched[session]?.profile ?: return@launch), 180) }.getOrNull() ?: return@launch
                 if (!r.optBoolean("running")) {
                     finished(session, lastAnswer(r.optJSONArray("messages")))
                     onFinishedElsewhere?.invoke(session)
@@ -279,7 +279,7 @@ object Background {
         if (approval != null) {
             fun action(choice: String): PendingIntent {
                 val i = Intent(app, AnswerReceiver::class.java).setAction("app.caduceus.ANSWER_$choice")
-                    .putExtra("session", session).putExtra("prompt", approval.str("prompt_id")).putExtra("choice", choice)
+                    .putExtra("session", session).putExtra("profile", watched[session]?.profile.orEmpty()).putExtra("prompt", approval.str("prompt_id")).putExtra("choice", choice)
                     .putExtra("notification", id).putExtra("pc", Pcs.active(app))
                 if (!approval.isNull("execution_generation")) i.putExtra("generation", approval.optLong("execution_generation"))
                 return PendingIntent.getBroadcast(app, id + choice.hashCode(), i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -364,7 +364,7 @@ class AnswerReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.Main.immediate).launch {
             val p = JSONObject().put("session_id", session).put("prompt_id", prompt).put("choice", choice)
             if (intent.hasExtra("generation")) p.put("execution_generation", intent.getLongExtra("generation", 0))
-            runCatching { Link.call("approval.respond", p, 30) }
+            runCatching { Link.call("approval.respond", p.forAgent(intent.getStringExtra("profile").orEmpty()), 30) }
             pending.finish()
         }
     }

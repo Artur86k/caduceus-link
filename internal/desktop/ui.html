@@ -736,6 +736,7 @@ function voiceLabel(n) {
 function renderVoice(v) {
   v = v || {};
   $("voice-engine").textContent = v.omni ? "OmniVoice · Choose a speaker for each language. Changes save automatically. Listen plays a sample on this PC." : "Piper · Choose a local voice for each language.";
+  if (v.realtime1) $("voice-engine").textContent += " Realtime1-Mini is installed. Enable it in Android voice settings for Model only conversations.";
   show("voice-choices", !!v.installed); show("voice-help", !!v.installed); show("voice-missing", !v.installed);
   $("voice-on").disabled = !v.installed;
   $("voice-on").checked = !!v.on && !!v.installed;

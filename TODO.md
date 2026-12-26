@@ -2,6 +2,29 @@
 
 Local development builds. Items marked complete have been implemented. Network checks still needed are listed below.
 
+## Hermes features for Android
+
+Keep actions scoped to the selected PC and agent. Check which features the paired Desktop and Hermes versions support before showing controls. Proposed navigation is **Chats**, **Agents**, **Reminders** and **Settings**.
+
+### First priorities
+
+- [ ] **Context and performance.** Show tokens used, context limit and percentage in the chat header. Mark estimates, show time to first token alongside the existing generation speed, and offer manual context compression.
+- [ ] **Mid-task instructions.** Let the user send a correction while Hermes is working. Show whether Hermes queued or rejected it and keep Stop separate.
+- [ ] **Reminders and scheduled tasks.** List upcoming, paused and failed jobs by agent. Show the next run, time zone and history. Support creating, editing, pausing, resuming and running jobs on demand. Cache upcoming reminders for offline Android notifications with snooze, reschedule and completion actions. Reconcile changes after reconnecting and avoid duplicate alerts.
+
+### Next
+
+- [ ] **Agent activity.** Show running tasks, elapsed time, the current tool and subagent progress. Open the chat, send instructions or stop the task. Check which sessions Desktop can see across processes.
+- [ ] **Local model availability.** Use Strata to distinguish loaded, available and offline models. Offer Load for an available model and show loading progress or failure.
+
+### Later
+
+- [ ] **Conversation branches.** Start a separate chat from a selected message and keep a link to the original conversation.
+- [ ] **Memory management.** View and edit the selected agent's saved memories. Confirm removals.
+- [ ] **Projects.** Group coding chats by Hermes project and show the working directory before starting a chat.
+- [ ] **Skills browser.** List the selected agent's skills, show their descriptions and invoke a skill from chat.
+- [ ] **Kanban board.** View tasks by status, assign work to agents and track progress.
+
 ## The relay on the PC, set up from Desktop
 
 See [docs/RELAY.md](docs/RELAY.md) for Desktop setup, private networks and phone checks.

@@ -9,6 +9,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,16 +63,18 @@ import kotlinx.coroutines.launch
 fun SessionsScreen(model: AppModel, onBack: () -> Unit, onOpen: (SessionRow) -> Unit) {
     var acting by remember { mutableStateOf<SessionRow?>(null) } // the chat whose menu is open
     var removing by remember { mutableStateOf<SessionRow?>(null) }
-    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var selected by androidx.compose.runtime.saveable.rememberSaveable(model.pcId) { mutableStateOf<String?>(null) }
+    var expanded by remember(model.pcId, model.agents) { mutableStateOf(model.expandedGroups()) }
+    var query by androidx.compose.runtime.saveable.rememberSaveable(model.pcId) { mutableStateOf("") }
     val context = androidx.compose.ui.platform.LocalContext.current
     val save = rememberSaver()
 
     // Looking for a chat. The list itself is searched at once; the chats kept on the phone are
     // read through, and Hermes is asked for older chats of that name, a moment after the last letter.
     val q = query.trim()
-    var saidOnPhone by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var older by remember { mutableStateOf<List<SessionRow>>(emptyList()) }
-    androidx.compose.runtime.LaunchedEffect(q) {
+    var saidOnPhone by remember(model.pcId) { mutableStateOf<Set<String>>(emptySet()) }
+    var older by remember(model.pcId) { mutableStateOf<List<SessionRow>>(emptyList()) }
+    androidx.compose.runtime.LaunchedEffect(q, model.pcId, model.agents) {
         saidOnPhone = emptySet()
         older = emptyList()
         if (q.length < 2) return@LaunchedEffect
@@ -79,11 +84,17 @@ fun SessionsScreen(model: AppModel, onBack: () -> Unit, onOpen: (SessionRow) -> 
     }
     val shown = if (q.isEmpty()) model.sessions else {
         val here = model.sessions.filter { model.chatMatches(it, q) || it.id in saidOnPhone }
-        here + older.filter { o -> model.sessions.none { it.id == o.id } }
+        here + older.filter { o -> here.none { it.key == o.key } }
     }
 
     // No back handler here: the list of chats is the bottom of the app, and going back from it
     // leaves the app. The arrow at the top still returns to the chat that is open.
+    val agents = model.agents + ChatAgent(PHONE_GROUP, tr("Model only"))
+    val filter = selected?.takeIf { id -> agents.any { it.id == id } }
+    val sections = agents.filter { filter == null || it.id == filter }
+    val grouped = shown.groupBy { it.group }
+    val unread = model.sessions.filter { it.unread }.groupingBy { it.group }.eachCount()
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -122,6 +133,24 @@ fun SessionsScreen(model: AppModel, onBack: () -> Unit, onOpen: (SessionRow) -> 
               shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
               modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
           )
+          Row(
+              Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+              for (agent in listOf<ChatAgent?>(null) + agents) {
+                  val count = if (agent == null) unread.values.sum() else unread[agent.id] ?: 0
+                  androidx.compose.material3.FilterChip(
+                      selected = filter == agent?.id,
+                      onClick = { selected = agent?.id },
+                      label = {
+                          Text(agent?.label ?: tr("All"), Modifier.widthIn(max = 160.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                          if (count > 0) androidx.compose.material3.Badge(Modifier.padding(start = 6.dp)) {
+                              Text(count.toString())
+                          }
+                      },
+                  )
+              }
+          }
           Box(Modifier.fillMaxWidth().weight(1f)) {
             when {
                 model.sessionsLoading && model.sessions.isEmpty() -> CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -131,12 +160,7 @@ fun SessionsScreen(model: AppModel, onBack: () -> Unit, onOpen: (SessionRow) -> 
                     textAlign = TextAlign.Center,
                     modifier = Modifier.align(Alignment.Center).padding(32.dp),
                 )
-                model.sessions.isEmpty() -> Text(
-                    tr("No chats on the PC yet."),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-                shown.isEmpty() -> Text(
+                q.isNotEmpty() && sections.none { !grouped[it.id].isNullOrEmpty() } -> Text(
                     tr("No chat has these words in its name or in its first message."),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -146,54 +170,104 @@ fun SessionsScreen(model: AppModel, onBack: () -> Unit, onOpen: (SessionRow) -> 
                   // A chat that became the newest goes in above the row that was first. Without this the
                   // list stays where it was, and the newest chat sits out of sight above its top edge.
                   val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-                  val newest = shown.firstOrNull()?.id
-                  androidx.compose.runtime.LaunchedEffect(newest) { listState.scrollToItem(0) }
+                  val newest = shown.firstOrNull()?.key
+                  androidx.compose.runtime.LaunchedEffect(newest, filter, q, model.pcId) { listState.scrollToItem(0) }
                   LazyColumn(Modifier.fillMaxSize(), state = listState) {
-                    items(shown, key = { it.id }) { row ->
-                        Column(
-                            Modifier.fillMaxWidth()
-                                .combinedClickable(onClick = { onOpen(row) }, onLongClick = { acting = row })
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (row.id in model.pinned) {
-                                    Icon(
-                                        androidx.compose.ui.res.painterResource(R.drawable.ic_pin), tr("Pinned"),
-                                        Modifier.padding(end = 6.dp).size(16.dp), tint = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                                Text(
-                                    row.title.ifEmpty { row.preview.ifEmpty { tr("Untitled chat") } },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.titleMedium,
-                                )
-                            }
-                            if (row.title.isNotEmpty() && row.preview.isNotEmpty()) {
-                                Text(
-                                    row.preview,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            val ago = if (row.lastActive > 0) ago((row.lastActive * 1000).toLong()) else ""
-                            Text(
-                                listOf(
-                                    ago, tr("%d messages", row.messages),
-                                    when (row.kind) {
-                                        ChatKind.Raw -> tr("Model only")
-                                        ChatKind.Clean -> tr("Clean Hermes chat")
-                                        else -> ""
-                                    },
-                                    if (row.running) tr("working now") else "",
-                                ).filter { it.isNotEmpty() }.joinToString("  ·  "),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        HorizontalDivider()
+                    for (agent in sections) {
+                      val rows = grouped[agent.id].orEmpty()
+                      if (q.isNotEmpty() && rows.isEmpty()) continue
+                      val expandable = filter == null && q.isEmpty()
+                      val folded = expandable && agent.id !in expanded
+                      item(key = "group:" + agent.id) {
+                          Row(
+                              Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer),
+                              verticalAlignment = Alignment.CenterVertically,
+                          ) {
+                              Row(
+                                  Modifier.weight(1f).clickable(enabled = expandable) {
+                                      expanded = if (folded) expanded + agent.id else expanded - agent.id
+                                      model.saveExpandedGroups(expanded)
+                                  }.padding(horizontal = 14.dp, vertical = 13.dp),
+                                  verticalAlignment = Alignment.CenterVertically,
+                                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                              ) {
+                                  if (expandable) Icon(
+                                      Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                      if (folded) tr("Expand") else tr("Collapse"),
+                                      Modifier.size(20.dp).rotate(if (folded) 0f else 90f),
+                                  )
+                                  Text(agent.label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall,
+                                      maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                  Text(rows.size.toString(), style = MaterialTheme.typography.labelMedium,
+                                      color = MaterialTheme.colorScheme.onSurfaceVariant)
+                              }
+                              IconButton(
+                                  onClick = {
+                                      model.newChat(agentKind(agent.id), profile = agent.id)
+                                      onBack()
+                                  },
+                                  enabled = agent.id !in model.unavailableAgents && !model.pcBusy,
+                              ) {
+                                  Icon(painterResource(R.drawable.ic_chat_add), tr("New chat with %s", agent.label),
+                                      modifier = Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+                              }
+                          }
+                      }
+                      if (folded) continue
+                      if (rows.isEmpty()) item {
+                          Text(
+                              if (agent.id in model.unavailableAgents) tr("Agent unavailable") else tr("No chats yet"),
+                              style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                              modifier = Modifier.padding(horizontal = 22.dp, vertical = 14.dp),
+                          )
+                      }
+                      items(rows, key = { "chat:" + it.key }) { row ->
+                          Column(
+                              Modifier.fillMaxWidth()
+                                  .combinedClickable(onClick = { onOpen(row) }, onLongClick = { acting = row })
+                                  .padding(horizontal = 16.dp, vertical = 12.dp),
+                          ) {
+                              Row(verticalAlignment = Alignment.CenterVertically) {
+                                  if (row.unread) androidx.compose.material3.Badge(Modifier.padding(end = 8.dp))
+                                  if (row.key in model.pinned) {
+                                      Icon(
+                                          androidx.compose.ui.res.painterResource(R.drawable.ic_pin), tr("Pinned"),
+                                          Modifier.padding(end = 6.dp).size(16.dp), tint = MaterialTheme.colorScheme.primary,
+                                      )
+                                  }
+                                  Text(
+                                      row.title.ifEmpty { row.preview.ifEmpty { tr("Untitled chat") } },
+                                      maxLines = 1,
+                                      overflow = TextOverflow.Ellipsis,
+                                      style = MaterialTheme.typography.titleMedium,
+                                  )
+                              }
+                              if (row.title.isNotEmpty() && row.preview.isNotEmpty()) {
+                                  Text(
+                                      row.preview,
+                                      maxLines = 1,
+                                      overflow = TextOverflow.Ellipsis,
+                                      style = MaterialTheme.typography.bodyMedium,
+                                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                  )
+                              }
+                              val ago = if (row.lastActive > 0) ago((row.lastActive * 1000).toLong()) else ""
+                              Text(
+                                  listOf(
+                                      ago, tr("%d messages", row.messages),
+                                      when (row.kind) {
+                                          ChatKind.Raw -> tr("Model only")
+                                          ChatKind.Clean -> tr("Clean Hermes chat")
+                                          else -> ""
+                                      },
+                                      if (row.running) tr("working now") else "",
+                                  ).filter { it.isNotEmpty() }.joinToString("  ·  "),
+                                  style = MaterialTheme.typography.labelSmall,
+                                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                              )
+                          }
+                          HorizontalDivider()
+                      }
                     }
                     item {
                         Text(
@@ -230,9 +304,9 @@ fun SessionsScreen(model: AppModel, onBack: () -> Unit, onOpen: (SessionRow) -> 
             text = {
                 Column {
                     for ((label, act) in listOf(
-                        (if (row.id in model.pinned) tr("Unpin") else tr("Pin to the top")) to {
+                        (if (row.key in model.pinned) tr("Unpin") else tr("Pin to the top")) to {
                             acting = null
-                            model.togglePin(row.id)
+                            model.togglePin(row.key)
                         },
                         tr("Save as a file") to { asFile { save(it) } },
                         tr("Share as a file") to { asFile { Keep.share(context, it) } },
@@ -817,9 +891,14 @@ private fun settingsOf(model: AppModel, link: LinkState, onUnpair: () -> Unit): 
     Setting(Section.Voice, listOf("Voice of the PC", "Voice generation", "Fast", "Balanced", "Quality")) { PcVoice(model) },
     switch(
         Section.Voice, "Real-time conversation",
-        "Use local speech recognition, a fixed PC voice and brief replies. Choose Short for adaptive pauses. The chat model stays the same. Applies next conversation.",
-        { model.realtime }, { !model.speakOnPhone && (model.realtimeAvailable || model.realtime) },
+        "Use a fixed PC voice and brief replies. Choose Short for adaptive pauses. Applies next conversation.",
+        { model.realtime }, { !model.speakOnPhone && (model.realtimeAvailable || model.fishAvailable || model.realtime) },
     ) { model.changeRealtime(it) },
+    switch(
+        Section.Voice, "Realtime1-Mini",
+        "In Model only conversations, send speech directly to Fish Audio on your PC. Uses OmniVoice and puts idle Qwen4 to sleep. Turn on Fast local recognition for captions and spoken controls. Applies next conversation.",
+        { model.fishVoice && model.realtime }, { !model.speakOnPhone && (model.fishAvailable || model.fishVoice) },
+    ) { model.changeFishVoice(it) },
     switch(
         Section.Voice, "Voice Lock",
         "Keep the same PC voice throughout each reply. If it fails, stop reading instead of switching voices.",
@@ -1099,7 +1178,9 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     // The part that is open, by its name. None: the list of parts, with the search above it.
     var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
-    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var selected by androidx.compose.runtime.saveable.rememberSaveable(model.pcId) { mutableStateOf<String?>(null) }
+    var expanded by remember(model.pcId, model.agents) { mutableStateOf(model.expandedGroups()) }
+    var query by androidx.compose.runtime.saveable.rememberSaveable(model.pcId) { mutableStateOf("") }
     val section = Section.entries.firstOrNull { it.name == open }
     BackHandler(onBack = { if (section != null) open = "" else onBack() })
     val all = settingsOf(model, link) { confirm = true }
@@ -1199,5 +1280,5 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit) {
 }
 
 object BuildInfo {
-    const val VERSION = "0.1.19"
+    const val VERSION = "0.1.20"
 }

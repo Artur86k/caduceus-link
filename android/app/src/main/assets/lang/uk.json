@@ -1,4 +1,12 @@
 {
+  "All": "Усі",
+  "Expand": "Розгорнути",
+  "Collapse": "Згорнути",
+  "New chat with %s": "Новий чат із %s",
+  "Agent unavailable": "Агент недоступний",
+  "No chats yet": "Чатів поки немає",
+  "Could not reach Hermes": "Не вдалося підключитися до Hermes",
+  "Picture is too large": "Зображення завелике",
   "Confirm": "Підтвердити",
   "Sending answer…": "Надсилання відповіді…",
   "Waiting for your answer": "Чекаю на вашу відповідь",

@@ -1,4 +1,12 @@
 {
+  "All": "全部",
+  "Expand": "展开",
+  "Collapse": "收起",
+  "New chat with %s": "与 %s 新建聊天",
+  "Agent unavailable": "智能体不可用",
+  "No chats yet": "暂无聊天",
+  "Could not reach Hermes": "无法连接到 Hermes",
+  "Picture is too large": "图片过大",
   "Confirm": "确认",
   "Sending answer…": "正在发送回答…",
   "Waiting for your answer": "等待你的回答",
